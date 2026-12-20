@@ -1,0 +1,24 @@
+# Secrets and local config (Azure client ID lives here or in env vars, never committed)
+.env
+.env.*
+local.properties
+config/local.toml
+*.secret
+
+# Build output
+build/
+.gradle/
+.idea/
+*.iml
+out/
+run/
+
+# Downloaded or exported packs and jars: never commit third-party jars
+*.jar
+*.mrpack
+pack/.cache/
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.swp

@@ -1,0 +1,13 @@
+name = "Lickity"
+author = "Lickity contributors"
+version = "0.1.0"
+pack-format = "packwiz:1.1.0"
+
+[index]
+file = "index.toml"
+hash-format = "sha256"
+hash = "734f7448560b470bd25724e06632be117fd6f72d448a2dd852fb4ecba9fe8c1d"
+
+[versions]
+minecraft = "1.21.1"
+fabric = "0.20.1"

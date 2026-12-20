@@ -1,0 +1,70 @@
+# Lickity
+
+Lickity is a performance-focused Minecraft Java Edition client. It is built for speed
+only: no cosmetics, no social features, no telemetry, and no gameplay advantages.
+
+> **Status: Phase 1 (performance pack).** The launcher and the companion mod are not yet
+> built. For now, Lickity is a curated, hash-checked set of performance mods plus
+> documentation.
+
+<!-- Screenshot placeholders: add once the HUD and launcher exist -->
+<!-- ![HUD](docs/images/hud-placeholder.png) -->
+
+## What's in the pack (Phase 1)
+
+Minecraft **1.21.1** with **Fabric** and these mods:
+
+- Lithium: game logic optimizations
+- FerriteCore: lower memory use
+- ModernFix: faster startup and reduced memory use
+- ImmediatelyFast: faster immediate-mode rendering
+- spark: profiling (`/spark`)
+
+Two commonly used rendering mods, **Sodium** and **Entity Culling**, are **not included yet**.
+Their licenses need review first. See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Mods are referenced, not bundled. Your launcher downloads each jar from Modrinth and checks its
+SHA-512 hash.
+
+## Using the pack with Prism Launcher
+
+1. Install [Prism Launcher](https://prismlauncher.org/) and sign in with your Minecraft account.
+2. Build the modpack file from this repository:
+   ```powershell
+   packwiz modrinth export
+   ```
+   This creates a `.mrpack` file. You need [packwiz](https://packwiz.infra.link/) installed.
+   Phase 1 of the project has not yet tested this path end-to-end. Treat it as provisional.
+3. In Prism, choose **Add Instance → Import**, then select the `.mrpack` file.
+4. Prism creates the instance and installs Fabric 0.20.1 and the mods listed above.
+5. Open the instance's **Settings → Java**:
+   - Use **Java 21**. Prism can download it for you.
+   - Paste the JVM flags from [docs/JVM_FLAGS.md](docs/JVM_FLAGS.md) into **Custom Java arguments**.
+   - Set the memory to match: 6 GB, or 4 GB on an 8 GB machine.
+6. Launch the instance.
+
+## Repository layout
+
+| Path | Contents |
+|------|----------|
+| `pack/` | packwiz metadata for the mod pack. No jars. |
+| `docs/` | JVM flags and, later, profiling notes. |
+| `tools/` | Offline checks for the pack metadata. |
+| `THIRD_PARTY.md` | License and source for every third-party mod. |
+| `LICENSE` | GPL-3.0. Applies to Lickity's own code. |
+
+## Checking the pack
+
+```powershell
+python tools/check_pack.py
+```
+
+This checks that the index and file hashes match and that every mod has a Modrinth source and
+a license entry.
+
+## License
+
+Lickity's own code is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+Third-party mods keep their own licenses. See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Lickity is not affiliated with Mojang, Microsoft, or any other client.
