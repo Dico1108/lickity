@@ -162,6 +162,8 @@ fun LauncherScreen() {
     val session by model.session.collectAsState()
     val instructions by model.deviceInstructions.collectAsState()
     val log by model.log.collectAsState()
+    // Read once: the client ID comes from the environment or local.properties at launch.
+    val signInConfigured = remember { AzureConfig.clientId() != null }
 
     Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +186,7 @@ fun LauncherScreen() {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (session == null) {
-                    Button(onClick = { model.signIn() }, enabled = !busy) { Text("Sign in with Microsoft") }
+                    Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) { Text("Sign in with Microsoft") }
                 } else {
                     Button(onClick = { model.play() }, enabled = !busy) { Text("Play") }
                 }
