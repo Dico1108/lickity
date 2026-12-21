@@ -17,6 +17,7 @@ run/
 *.jar
 # Gradle's own wrapper jar (Apache-2.0, part of the build tool, not a mod)
 !core-mod/gradle/wrapper/gradle-wrapper.jar
+!launcher/gradle/wrapper/gradle-wrapper.jar
 *.mrpack
 pack/.cache/
 

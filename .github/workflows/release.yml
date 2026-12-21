@@ -1,0 +1,47 @@
+name: release
+
+# Builds release artifacts when a version tag is pushed (for example v0.1.0).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  artifacts:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            installer: packageDeb
+          - os: windows-latest
+            installer: packageMsi
+          - os: macos-latest
+            installer: packageDmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build core-mod
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: core-mod
+        run: ./gradlew build --no-daemon
+      - name: Test launcher
+        working-directory: launcher
+        run: ./gradlew test --no-daemon
+      - name: Build installer
+        working-directory: launcher
+        run: ./gradlew ${{ matrix.installer }} --no-daemon
+      - name: Attach artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            launcher/build/compose/binaries/main/**/*.msi
+            launcher/build/compose/binaries/main/**/*.dmg
+            launcher/build/compose/binaries/main/**/*.deb
+            core-mod/build/libs/lickity-core-*.jar

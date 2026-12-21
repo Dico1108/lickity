@@ -17,6 +17,9 @@ before a release.
 | ModernFix | https://modrinth.com/mod/modernfix | 5.25.1 | LGPL-3.0-only | both |
 | ImmediatelyFast | https://modrinth.com/mod/immediatelyfast | 1.6.15 | LGPL-3.0-or-later | client |
 | spark | https://modrinth.com/mod/spark | 1.10.109 | GPL-3.0-only | both |
+| Fabric API | https://modrinth.com/mod/fabric-api | 0.116.19 | Apache-2.0 | both |
+
+Fabric API is required by Entity Culling and by `core-mod`, so it is always installed.
 
 ## Included as optional, off by default (non-OSI license)
 
@@ -73,6 +76,30 @@ https://github.com/tr7zw/EntityCulling/blob/master/LICENSE-EntityCulling. Its ke
 ## Excluded
 
 None of the candidate mods are currently excluded.
+
+## Launcher dependencies (libraries, not bundled)
+
+The launcher uses these libraries. Gradle downloads them at build time. They are not copied into
+this repository.
+
+| Library | License |
+|---------|---------|
+| Kotlin (kotlin-stdlib, Gradle plugin) | Apache-2.0 |
+| Compose Multiplatform (desktop, material3) | Apache-2.0 |
+| kotlinx-serialization-json | Apache-2.0 |
+| kotlinx-coroutines-core | Apache-2.0 |
+| Gradle wrapper (`gradle-wrapper.jar`) | Apache-2.0 |
+
+## Runtime downloads (fetched by the launcher, never committed)
+
+| Software | Source | License |
+|----------|--------|---------|
+| Temurin JDK 21 | Adoptium API (SHA-256 verified) | GPL-2.0 with Classpath Exception |
+| Minecraft client, libraries, assets | Mojang (SHA-1 verified) | Mojang EULA; not redistributed by Lickity |
+| Fabric Loader 0.20.1 and its libraries | Fabric meta and Maven (SHA verified) | Apache-2.0 |
+
+Minecraft itself is Mojang's property. Lickity never ships it, and users need their own
+Minecraft Java Edition license.
 
 ## Lickity's own code
 

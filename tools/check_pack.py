@@ -73,6 +73,16 @@ def main():
         if mod.get("name", "") not in third_party:
             errors.append(f"{rel}: '{mod.get('name')}' is not recorded in THIRD_PARTY.md")
 
+    # The launcher's pinned manifest must match the packwiz pack exactly.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import export_launcher_pack  # noqa: E402
+
+    expected = export_launcher_pack.render(export_launcher_pack.build_manifest())
+    launcher_pack = os.path.join(ROOT, "launcher", "src", "main", "resources", "pack.json")
+    actual = open(launcher_pack, encoding="utf-8").read() if os.path.isfile(launcher_pack) else ""
+    if actual != expected:
+        errors.append("launcher pack.json is out of date (run: python tools/export_launcher_pack.py)")
+
     if errors:
         print("pack check FAILED:")
         for e in errors:

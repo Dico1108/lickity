@@ -6,6 +6,11 @@ hash = "7922b3ad89affbde6410c4de4b77d29b0c038a065cc2a8e6dc2a3041163bee74"
 metafile = true
 
 [[files]]
+file = "mods/fabric-api.pw.toml"
+hash = "ca7e831562de1a2207be9a1a6eee3821d766ee72679700ce4bd4ca78c6102786"
+metafile = true
+
+[[files]]
 file = "mods/ferrite-core.pw.toml"
 hash = "1d5799cd3b6ea714602c18546b99ba894e7511835b77803304792468fb7ee187"
 metafile = true
