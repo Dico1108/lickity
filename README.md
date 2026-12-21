@@ -3,9 +3,10 @@
 Lickity is a performance-focused Minecraft Java Edition client. It is built for speed
 only: no cosmetics, no social features, no telemetry, and no gameplay advantages.
 
-> **Status: Phases 1–3.** The performance pack, the companion mod (`core-mod/`), and the
-> compat-patch framework with profiling docs are in place. The launcher (Phase 4) is not built
-> yet. The core mod compiles but has not been run in-game.
+> **Status: pre-release.** The performance pack, the companion mod (`core-mod/`), the compat-patch
+> framework, and the launcher (`launcher/`) are in this repository and compile. The core mod has not
+> been run in Minecraft yet, so no in-game speed-up has been measured. Install-time measurements are
+> in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 <!-- Screenshot placeholders: add once the HUD and launcher exist -->
 <!-- ![HUD](docs/images/hud-placeholder.png) -->
@@ -54,12 +55,29 @@ SHA-512 hash.
    - Set the memory to match: 6 GB, or 4 GB on an 8 GB machine.
 6. Launch the instance.
 
+## Launcher (in development)
+
+The launcher in `launcher/` installs Minecraft 1.21.1, Fabric 0.20.1, and the pack's mods, then
+starts the game. Building it needs JDK 21.
+
+```powershell
+cd launcher
+.\gradlew.bat run
+```
+
+Signing in needs a Microsoft Azure client ID. Without one, the sign-in button stays disabled. See
+[docs/AUTH.md](docs/AUTH.md).
+
+Every download is checked against a hash from a trusted source before the launcher uses it.
+
 ## Repository layout
 
 | Path | Contents |
 |------|----------|
 | `pack/` | packwiz metadata for the mod pack. No jars. |
-| `docs/` | JVM flags and, later, profiling notes. |
+| `core-mod/` | Companion Fabric mod: HUD, config screen, and optional performance caps. |
+| `launcher/` | Desktop launcher (Kotlin, Compose). Installs Minecraft, Fabric, and the pack, then starts the game. |
+| `docs/` | JVM flags, profiling notes, sign-in setup, and benchmarks. |
 | `tools/` | Offline checks for the pack metadata. |
 | `THIRD_PARTY.md` | License and source for every third-party mod. |
 | `LICENSE` | GPL-3.0. Applies to Lickity's own code. |

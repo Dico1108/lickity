@@ -45,7 +45,9 @@ public final class HudOverlay {
                 }
             }
         }
-        if (config.hudCoords) {
+        // Respect the server's "reduced debug info" setting, as the game's own F3 screen does.
+        // Servers use it to hide coordinates from players, so the overlay must not show them then.
+        if (config.hudCoords && !client.player.hasReducedDebugInfo()) {
             BlockPos pos = client.player.getBlockPos();
             lines.add("XYZ " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
         }

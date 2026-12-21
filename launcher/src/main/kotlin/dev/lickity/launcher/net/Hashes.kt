@@ -3,6 +3,7 @@ package dev.lickity.launcher.net
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Hash algorithms used by the upstream sources Lickity downloads from. */
 enum class HashAlgo(val jcaName: String, val hexLength: Int) {
@@ -23,6 +24,8 @@ data class ExpectedHash(val algo: HashAlgo, val hex: String) {
 }
 
 object Hashing {
+    private val HEX = HexFormat.of()
+
     /** Hex digest of a file, read in streaming chunks. */
     fun hexOf(path: Path, algo: HashAlgo): String {
         val digest = MessageDigest.getInstance(algo.jcaName)
@@ -34,14 +37,18 @@ object Hashing {
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return HEX.formatHex(digest.digest())
     }
+
+    /** Hex digest of bytes already in memory. */
+    fun hexOf(bytes: ByteArray, algo: HashAlgo): String =
+        HEX.formatHex(MessageDigest.getInstance(algo.jcaName).digest(bytes))
 
     /** True only if the file exists and its digest equals the expected value. */
     fun matches(path: Path, expected: ExpectedHash): Boolean =
         Files.isRegularFile(path) && hexOf(path, expected.algo) == expected.normalized
 
-    /** Throws if the file's digest does not match. Used right after a download. */
+    /** Throws if the file's digest does not match. */
     fun requireMatch(path: Path, expected: ExpectedHash) {
         val actual = hexOf(path, expected.algo)
         check(actual == expected.normalized) {

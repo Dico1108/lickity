@@ -19,7 +19,6 @@ tested against.
 -XX:+ParallelRefProcEnabled
 -XX:MaxGCPauseMillis=200
 -XX:+DisableExplicitGC
--XX:+AlwaysPreTouch
 -XX:G1NewSizePercent=30
 -XX:G1MaxNewSizePercent=40
 -XX:G1HeapRegionSize=8M
@@ -50,7 +49,7 @@ tested against.
 | `-XX:+ParallelRefProcEnabled` | Processes references (weak and soft) in parallel during GC. Reduces pause time on multi-core CPUs. |
 | `-XX:MaxGCPauseMillis=200` | Target maximum pause time. G1 adjusts its work to try to meet this. It is a goal, not a hard limit. |
 | `-XX:+DisableExplicitGC` | Ignores calls to `System.gc()` from code. Mods that call it would otherwise cause full stop-the-world pauses. |
-| `-XX:+AlwaysPreTouch` | Touches every heap page at startup so the first use of memory is not slow. Makes startup slower by a few seconds. |
+| `-XX:+AlwaysPreTouch` | **Not used.** Touches every heap page when the JVM starts, which slows startup. On one test machine with a 6 GB heap it added about 0.4 s to JVM startup (see [BENCHMARKS.md](BENCHMARKS.md)). Add it only if your own frame times show a benefit. |
 | `-XX:G1NewSizePercent=30` | Minimum share of the heap used for young-generation objects. A larger young generation means fewer collections. |
 | `-XX:G1MaxNewSizePercent=40` | Maximum share of the heap for the young generation. Caps how large it can grow. |
 | `-XX:G1HeapRegionSize=8M` | Size of each G1 region. 8 MB suits a 4–8 GB heap. Must be a power of two between 1 and 32 MB. |
@@ -75,5 +74,7 @@ tested against.
   spark's GC report on your own machine.
 - Do not copy flags from random sources into the same launch. Conflicting GC options can
   prevent the JVM from starting.
-- Lickity's launcher (Phase 4) will apply these flags automatically and expose the memory
-  setting in its settings page.
+- The Lickity launcher applies these flags automatically. It sets `-Xms` and `-Xmx` to the same
+  value, taken from its memory setting. The defaults are in
+  `launcher/src/main/kotlin/dev/lickity/launcher/config/AppConfig.kt`. The settings page has an
+  override field for extra arguments.

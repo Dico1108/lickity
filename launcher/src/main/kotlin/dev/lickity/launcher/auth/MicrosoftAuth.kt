@@ -39,7 +39,10 @@ object MicrosoftAuth {
     )
 
     /** A signed-in Minecraft account, ready to pass to the game. */
-    data class Session(val username: String, val uuid: String, val accessToken: String)
+    data class Session(val username: String, val uuid: String, val accessToken: String) {
+        /** Never print the token: this object can end up in logs or error text. */
+        override fun toString(): String = "Session(username=$username, uuid=$uuid, accessToken=<redacted>)"
+    }
 
     class AuthException(message: String) : RuntimeException(message)
 
@@ -124,7 +127,10 @@ object MicrosoftAuth {
     /** True if the account has a Minecraft Java Edition entitlement. */
     fun ownsMinecraft(mcToken: String): Boolean {
         val resp = Http.get(MC_ENTITLEMENTS_URL, mapOf("Authorization" to "Bearer $mcToken"))
-        if (resp.status !in 200..299) return false
+        if (resp.status !in 200..299) {
+            // A failed check is not the same as "no license", so it is reported as a failure.
+            throw AuthException("Could not check the Minecraft license (HTTP ${resp.status}). Try again in a few minutes.")
+        }
         val items = json.parseToJsonElement(resp.body).jsonObject["items"]?.jsonArray ?: return false
         return items.any { item ->
             val name = item.jsonObject["name"]?.jsonPrimitive?.content.orEmpty()
@@ -134,6 +140,12 @@ object MicrosoftAuth {
 
     private fun profile(mcToken: String): Pair<String, String> {
         val resp = Http.get(MC_PROFILE_URL, mapOf("Authorization" to "Bearer $mcToken"))
+        if (resp.status == 404) {
+            throw AuthException(
+                "This Microsoft account has no Minecraft Java Edition profile yet. " +
+                    "Open the official Minecraft launcher once to create one, then sign in again.",
+            )
+        }
         if (resp.status !in 200..299) throw AuthException("Could not load the Minecraft profile (HTTP ${resp.status})")
         val obj: JsonObject = json.parseToJsonElement(resp.body).jsonObject
         val id = obj.getValue("id").jsonPrimitive.content
