@@ -15,7 +15,8 @@
     ]
   },
   "mixins": [
-    "lickity-core.mixins.json"
+    "lickity-core.mixins.json",
+    "lickity-compat.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.20.1",

@@ -20,8 +20,9 @@ import java.util.Map;
  *   <li>that mod's version matches {@code versionRange}.</li>
  * </ol>
  *
- * <p>To add a patch: write the mixin in {@code com.lickity.core.compat.<modid>}, add it to
- * {@code lickity-core.mixins.json} under "client", then add an entry in {@link #PATCHES}.
+ * <p>To add a patch: write the mixin in {@code com.lickity.core.compat.<modid>}, list it under
+ * "client" in {@code lickity-compat.mixins.json} (package {@code com.lickity.core.compat}), then
+ * add an entry in {@link #PATCHES}.
  * See docs/COMPAT_PATCHES.md.
  */
 public final class CompatRegistry {
@@ -36,14 +37,13 @@ public final class CompatRegistry {
     /**
      * Compat mixins, keyed by fully qualified mixin class name.
      *
-     * <p>Empty in Phase 3. Entries are added alongside the patches themselves, so each one can be
-     * reviewed on its own. Example (not active):
-     * <pre>
-     *   "com.lickity.core.compat.examplemod.ExampleModPatchMixin",
-     *       new Gate("examplemod", ">=1.2.0 &lt;2.0.0")
-     * </pre>
+     * <p>The rain splash throttle is gated on the {@code minecraft} mod, so it loads only on the
+     * supported Minecraft range. Its default interval matches vanilla, so the gate changes nothing
+     * until the user sets a larger interval. Mod-specific patches go alongside it, one entry each.
      */
-    private static final Map<String, Gate> PATCHES = Map.of();
+    private static final Map<String, Gate> PATCHES = Map.of(
+            "com.lickity.core.compat.minecraft.RainSplashThrottleMixin",
+            new Gate("minecraft", ">=1.21 <1.22"));
 
     private CompatRegistry() {
     }

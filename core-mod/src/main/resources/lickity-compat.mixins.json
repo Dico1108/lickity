@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.lickity.core.compat",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.lickity.core.mixin.LickityMixinPlugin",
+  "client": [
+    "minecraft.RainSplashThrottleMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

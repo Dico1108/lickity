@@ -63,7 +63,7 @@ is out of scope for Lickity.
 
 ## 4. Write the patch
 
-- Follow the example in `core-mod/src/main/java/com/lickity/core/mixin/RainSplashThrottleMixin.java`.
+- Follow the example in `core-mod/src/main/java/com/lickity/core/compat/minecraft/RainSplashThrottleMixin.java`.
 - Target vanilla code exactly. Check the method name and descriptor with `javap -p` against the
   mapped jar. A wrong descriptor fails at runtime, not at build.
 - If the patch targets another mod, put it under `com.lickity.core.compat.<modid>` and register

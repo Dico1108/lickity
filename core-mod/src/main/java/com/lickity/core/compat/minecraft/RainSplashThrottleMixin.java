@@ -1,4 +1,4 @@
-package com.lickity.core.mixin;
+package com.lickity.core.compat.minecraft;
 
 import com.lickity.core.config.LickityConfig;
 import net.minecraft.client.render.Camera;
@@ -16,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * cosmetic, so running the work every N ticks instead of every tick cuts the cost without
  * changing anything that affects gameplay.
  *
+ * <p>This is a gated patch. It lives under {@code com.lickity.core.compat.minecraft}, so it
+ * loads only when {@link com.lickity.core.compat.CompatRegistry} approves it: compat patches are
+ * enabled, the {@code minecraft} mod is loaded, and its version is in the range registered for
+ * this class. Vanilla is always present, so this patch loads on every supported Minecraft
+ * version in that range.
+ *
  * <p>The pattern:
  * <ol>
  *   <li><b>Target exactly.</b> Check the method name and descriptor against the mapped jar
@@ -26,10 +32,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *       {@code ci.cancel()} at {@code HEAD}. Never change the arguments or return values.</li>
  *   <li><b>Keep state local.</b> A plain counter field on the mixin is enough. Don't store
  *       references to world objects.</li>
+ *   <li><b>Gate it.</b> Put the mixin under {@code com.lickity.core.compat.<modid>}, list it in
+ *       {@code lickity-compat.mixins.json}, and register it in CompatRegistry.</li>
  * </ol>
- *
- * <p>This class is a core mixin, so it always applies. Patches for other mods go under
- * {@code com.lickity.core.compat.<modid>} and must be registered in CompatRegistry.
  */
 @Mixin(WorldRenderer.class)
 public abstract class RainSplashThrottleMixin {

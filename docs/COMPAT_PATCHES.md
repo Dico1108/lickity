@@ -37,11 +37,15 @@ patch that touches internal code.
 
 1. **Profile first.** Follow [PROFILING.md](PROFILING.md) and confirm the hot spot.
 2. **Write the mixin** in `core-mod/src/main/java/com/lickity/core/compat/<modid>/`. Use
-   `RainSplashThrottleMixin` as the template.
+   `compat/minecraft/RainSplashThrottleMixin.java` as the template. It is gated on the vanilla
+   `minecraft` mod, which is always present.
 3. **Verify the target.** Check the target class, method, and descriptor against the mod's
    source or the mapped jar. Mixins fail at runtime, not at build.
-4. **Register the mixin** in `lickity-core.mixins.json` under `"client"`. The plugin decides
-   whether it applies, so listing it doesn't force it on.
+4. **Register the mixin** in `core-mod/src/main/resources/lickity-compat.mixins.json` under
+   `"client"`, using the path relative to `com.lickity.core.compat` (for example
+   `"minecraft.RainSplashThrottleMixin"`). Don't list it in `lickity-core.mixins.json`: that file
+   is for mixins that always apply. The plugin decides whether a listed compat mixin applies, so
+   listing it doesn't force it on.
 5. **Add a `CompatRegistry` entry** with the mod ID and version range.
 6. **Build** with `./gradlew build`.
 7. **Test** with the mod installed and at a version inside the range. Test again with the mod
