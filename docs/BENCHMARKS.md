@@ -67,4 +67,5 @@ JVM startup. Use the flags in [JVM_FLAGS.md](JVM_FLAGS.md), without `-XX:+Always
   offline session to get around sign-in.
 - **Launcher-to-game startup.** The time from pressing Play to the title screen has not been measured.
 - **Gameplay speed-up.** The project goal was a 10x speed-up in startup and gameplay. These measurements
-  do not show that. The largest measured gain is about 3x, and it covers only the install step.
+  do not show that. The install step is about 3x faster. The JVM figure is about 6x faster, but it times
+  `java -version` alone, which is JVM initialization, not game startup.
