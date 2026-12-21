@@ -20,8 +20,11 @@ Minecraft **1.21.1** with **Fabric** and these mods:
 - ImmediatelyFast: faster immediate-mode rendering
 - spark: profiling (`/spark`)
 
-Two commonly used rendering mods, **Sodium** and **Entity Culling**, are **not included yet**.
-Their licenses need review first. See [THIRD_PARTY.md](THIRD_PARTY.md).
+**Optional:** Sodium (rendering performance). It is **off by default** because its license,
+PolyForm Shield 1.0.0, is not open source. Enable it only if you accept those terms. See
+[THIRD_PARTY.md](THIRD_PARTY.md).
+
+**Not included:** Entity Culling. Its license needs review first.
 
 Mods are referenced, not bundled. Your launcher downloads each jar from Modrinth and checks its
 SHA-512 hash.
@@ -37,6 +40,8 @@ SHA-512 hash.
    Phase 1 of the project has not yet tested this path end-to-end. Treat it as provisional.
 3. In Prism, choose **Add Instance → Import**, then select the `.mrpack` file.
 4. Prism creates the instance and installs Fabric 0.20.1 and the mods listed above.
+   Sodium is optional. Whether Prism's `.mrpack` import respects the optional flag is not yet
+   tested. If Sodium gets installed when you did not want it, remove it from the instance's mods list.
 5. Open the instance's **Settings → Java**:
    - Use **Java 21**. Prism can download it for you.
    - Paste the JVM flags from [docs/JVM_FLAGS.md](docs/JVM_FLAGS.md) into **Custom Java arguments**.

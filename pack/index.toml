@@ -21,6 +21,11 @@ hash = "b9651d06e56ad51c1cdcf4b03b6a34328b7dc941f263ff92b189ee26a47cc224"
 metafile = true
 
 [[files]]
+file = "mods/sodium.pw.toml"
+hash = "43c2c076e91e8d7c11842eceb6120c9e05330713e2570f1d5c44e171bd293d61"
+metafile = true
+
+[[files]]
 file = "mods/spark.pw.toml"
 hash = "9bdd041fb29ab003ef5bb1f0ba53516847e32e3010a3fce247f743fc98e08a6b"
 metafile = true

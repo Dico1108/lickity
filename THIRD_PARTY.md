@@ -18,18 +18,41 @@ before a release.
 | ImmediatelyFast | https://modrinth.com/mod/immediatelyfast | 1.6.15 | LGPL-3.0-or-later | client |
 | spark | https://modrinth.com/mod/spark | 1.10.109 | GPL-3.0-only | both |
 
-## Flagged, not included (license review needed)
+## Included as optional, off by default (non-OSI license)
 
-These projects were checked and are **not** in the pack. Lickity will not add them until
-their license has been reviewed.
+| Mod | Modrinth | Version (1.21.1, Fabric) | License | Side |
+|-----|----------|--------------------------|---------|------|
+| Sodium | https://modrinth.com/mod/sodium | 0.8.15 | LicenseRef-Polyform-Shield-1.0.0 | client |
+
+**License:** PolyForm Shield License 1.0.0. Full text: https://polyformproject.org/licenses/shield/1.0.0
+(also in Sodium's repository: https://github.com/CaffeineMC/sodium-fabric/blob/dev/LICENSE.md).
+This is a source-available license, not an open-source license. Its key terms:
+
+- **Noncompete:** Sodium may be used for any purpose except providing a product that competes
+  with Sodium or with a product its licensor (CaffeineMC) or affiliates provide.
+  Products that compete include free products, and any product marketed as a practical
+  substitute for Sodium.
+- **Distribution:** copies may be distributed only under these same terms, with the
+  license text or its URL attached.
+- **Not GPL-compatible:** Sodium can't be relicensed under GPL-3.0 and is not covered by
+  this project's license.
+
+**How Lickity handles it:**
+- Sodium is **optional and off by default** (`pack/mods/sodium.pw.toml`, `[option] default = false`).
+  The default pack contains no Sodium code and no PolyForm Shield obligations.
+- Lickity does **not** bundle Sodium. It only references the Modrinth file by hash, and does not
+  copy it into this repository or into any release.
+- Lickity does **not** market itself as a Sodium substitute or replacement, and must not.
+  Its docs describe it as a performance pack that can optionally include Sodium.
+- Open risk: the noncompete clause is interpreted by the licensor. I have not had a lawyer
+  review this. Get a legal opinion before a public release that promotes Sodium as part
+  of Lickity.
+
+## Flagged, not included (license review needed)
 
 | Mod | Modrinth | License reported | Reason |
 |-----|----------|------------------|--------|
-| Sodium | https://modrinth.com/mod/sodium | LicenseRef-Polyform-Shield-1.0.0 | Source-available license with competing-use restrictions. Not an OSI open-source license. Needs review before it can be referenced. |
 | Entity Culling | https://modrinth.com/mod/entityculling | LicenseRef-tr7zw-Protective-License | Custom license that the maintainer has not been verified to allow redistribution or referencing. Needs review. |
-
-Sodium is the largest rendering-performance mod on Fabric, so this decision affects Phase 1
-significantly. See the README and the project notes before deciding.
 
 ## Lickity's own code
 
