@@ -25,7 +25,10 @@ class InstallCheckTests {
         val javaExe = JavaRuntime.ensureInstalled(log)
         assertTrue(javaExe.toFile().isFile, "Java executable missing: $javaExe")
 
-        val game = GameInstaller(PackManifest.load(), log).install(LauncherSettings())
+        val installer = GameInstaller(PackManifest.load(), log)
+        val game = installer.install(LauncherSettings())
+        installer.installMods(LauncherSettings())
+        assertTrue(GameInstaller.modsPresent(), "mods were not marked as installed")
 
         assertTrue(game.classpath.isNotEmpty(), "classpath is empty")
         val missing = game.classpath.filterNot { it.toFile().isFile }

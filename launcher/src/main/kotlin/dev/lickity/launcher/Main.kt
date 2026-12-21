@@ -59,6 +59,10 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _session = MutableStateFlow<MicrosoftAuth.Session?>(null)
     val session: StateFlow<MicrosoftAuth.Session?> = _session.asStateFlow()
 
+    private val _modsInstalled = MutableStateFlow(GameInstaller.modsPresent())
+    /** True once the user has installed the mods for this instance. */
+    val modsInstalled: StateFlow<Boolean> = _modsInstalled.asStateFlow()
+
     private val _deviceInstructions = MutableStateFlow<String?>(null)
     val deviceInstructions: StateFlow<String?> = _deviceInstructions.asStateFlow()
 
@@ -129,9 +133,31 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
+    /** Installs the performance mods. A separate step from Play, because it makes the game a modded version. */
+    fun installMods() {
+        if (_busy.value) return
+        _busy.value = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val pack = PackManifest.load()
+                GameInstaller(pack, ::status).installMods(_settings.value)
+                _modsInstalled.value = true
+                status("Mods installed.")
+            } catch (e: Exception) {
+                status("Could not install mods: ${e.message ?: e::class.simpleName}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
     fun play() {
         val session = _session.value ?: run {
             status("Sign in first.")
+            return
+        }
+        if (!_modsInstalled.value) {
+            status("Install the mods first.")
             return
         }
         if (_busy.value) return
@@ -171,6 +197,7 @@ fun LauncherScreen() {
     val status by model.status.collectAsState()
     val busy by model.busy.collectAsState()
     val session by model.session.collectAsState()
+    val modsInstalled by model.modsInstalled.collectAsState()
     val instructions by model.deviceInstructions.collectAsState()
     val log by model.log.collectAsState()
     // Read once: the client ID comes from the environment or local.properties at launch.
@@ -199,7 +226,10 @@ fun LauncherScreen() {
                 if (session == null) {
                     Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) { Text("Sign in with Microsoft") }
                 } else {
-                    Button(onClick = { model.play() }, enabled = !busy) { Text("Play") }
+                    OutlinedButton(onClick = { model.installMods() }, enabled = !busy) {
+                        Text(if (modsInstalled) "Reinstall mods" else "Install mods")
+                    }
+                    Button(onClick = { model.play() }, enabled = !busy && modsInstalled) { Text("Play") }
                 }
             }
             Spacer(Modifier.height(16.dp))

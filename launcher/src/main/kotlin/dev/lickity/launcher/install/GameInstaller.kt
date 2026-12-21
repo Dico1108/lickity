@@ -55,7 +55,7 @@ class GameInstaller(
         val natives = mc.resolve("natives").resolve(mcVersion)
         extractNatives(vanilla, natives)
         val assets = installAssets(vanilla)
-        syncMods(settings)
+        // Mods are not installed here. They are a separate, user-started step: see installMods().
         return InstalledGame(
             vanilla = vanilla,
             fabric = fabric,
@@ -174,10 +174,14 @@ class GameInstaller(
     }
 
     /**
-     * Installs the pack's client mods into the instance. Optional mods are installed only when the
-     * user has enabled them. Jars the launcher placed earlier and no longer wants are removed.
-     * Jars the user added themselves are never touched.
+     * Installs the pack's client mods into the instance. This is a separate step from installing
+     * the game, and the user starts it on purpose: the result is a modded Minecraft. Optional mods
+     * are installed only when the user has enabled them. Jars the launcher placed earlier and no
+     * longer wants are removed. Jars the user added themselves are never touched.
      */
+    fun installMods(settings: LauncherSettings) = syncMods(settings)
+
+
     private fun syncMods(settings: LauncherSettings) {
         val modsDir = AppPaths.gameDir.resolve("mods")
         Files.createDirectories(modsDir)
@@ -216,6 +220,9 @@ class GameInstaller(
     }
 
     companion object {
+        /** True once installMods() has run for this instance. */
+        fun modsPresent(): Boolean = Files.isRegularFile(AppPaths.gameDir.resolve("mods").resolve(".lickity-managed"))
+
         /**
          * Hashes for libraries whose Fabric profile entry has none. Each value was taken from the
          * jar and checked against the SHA-1 that Fabric publishes next to it on maven.fabricmc.net.
