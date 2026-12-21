@@ -81,8 +81,9 @@ None of the candidate mods are currently excluded.
 
 The launcher uses these libraries. Gradle downloads them at build time, and they are not copied
 into this repository. The installers built from this repository (MSI, DMG, DEB) do include them,
-together with a Java runtime that Compose for Desktop packages, so each installer carries these
-license notices.
+together with a Java runtime that Compose for Desktop packages. The runtime carries its own legal
+notices. Most of the library jars do not contain their license texts, so the installers do not yet
+carry every license text these libraries require. Adding them is open work.
 
 | Library | License |
 |---------|---------|
