@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -105,7 +106,8 @@ class LauncherModel(private val scope: CoroutineScope) {
         if (_busy.value) return
         val clientId = AzureConfig.clientId()
         if (clientId == null) {
-            status("Sign-in is not configured. Set LICKITY_AZURE_CLIENT_ID (see docs/AUTH.md).")
+            // Player-facing text: setup details live in docs/AUTH.md, not in the app.
+            status("Sign-in isn't available in this build yet.")
             return
         }
         _busy.value = true
@@ -149,6 +151,14 @@ class LauncherModel(private val scope: CoroutineScope) {
                 _busy.value = false
             }
         }
+    }
+
+    /** Forgets the signed-in account. The next sign-in starts from the Microsoft prompt again. */
+    fun signOut() {
+        if (_busy.value) return
+        _session.value = null
+        _deviceInstructions.value = null
+        status("Signed out.")
     }
 
     fun play() {
@@ -206,6 +216,11 @@ fun LauncherScreen() {
     Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Lickity", fontSize = 28.sp)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.",
+                fontSize = 11.sp,
+            )
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = { showSettings = !showSettings }) {
                 Text(if (showSettings) "Back" else "Settings")
@@ -230,6 +245,7 @@ fun LauncherScreen() {
                         Text(if (modsInstalled) "Reinstall mods" else "Install mods")
                     }
                     Button(onClick = { model.play() }, enabled = !busy && modsInstalled) { Text("Play") }
+                    OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out") }
                 }
             }
             Spacer(Modifier.height(16.dp))
