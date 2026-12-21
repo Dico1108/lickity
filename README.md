@@ -39,7 +39,11 @@ SHA-512 hash.
    packwiz modrinth export
    ```
    This creates a `.mrpack` file. You need [packwiz](https://packwiz.infra.link/) installed.
-   Phase 1 of the project has not yet tested this path end-to-end. Treat it as provisional.
+   The export has been checked: it lists all eight mods, and each SHA-512 matches the pinned
+   value in `pack/mods/`. Prism's import of the file has not been tested yet.
+   The `.mrpack` does not include the Lickity companion mod. Build it with
+   `./gradlew build` in `core-mod/` and copy `core-mod/build/libs/lickity-core-*.jar` into the
+   instance's `mods` folder.
 3. In Prism, choose **Add Instance → Import**, then select the `.mrpack` file.
 4. Prism creates the instance and installs Fabric 0.20.1 and the mods listed above.
    Sodium is optional. Whether Prism's `.mrpack` import respects the optional flag is not yet
