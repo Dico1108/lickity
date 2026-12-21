@@ -34,6 +34,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "Lickity"
+            description = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
+            vendor = "Lickity contributors"
             // macOS DMG packaging requires MAJOR > 0, so installers ship as 1.0.0 even while
             // the project is 0.x. Keep this in step with the first public release.
             packageVersion = "1.0.0"
