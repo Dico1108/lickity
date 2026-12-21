@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "lickity-core",
+  "version": "${version}",
+  "name": "Lickity Core",
+  "description": "Performance-focused companion mod for the Lickity client: HUD, config screen, and small performance toggles.",
+  "authors": [
+    "Lickity contributors"
+  ],
+  "license": "GPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.lickity.core.LickityClient"
+    ]
+  },
+  "mixins": [
+    "lickity-core.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

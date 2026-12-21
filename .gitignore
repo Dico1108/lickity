@@ -15,6 +15,8 @@ run/
 
 # Downloaded or exported packs and jars: never commit third-party jars
 *.jar
+# Gradle's own wrapper jar (Apache-2.0, part of the build tool, not a mod)
+!core-mod/gradle/wrapper/gradle-wrapper.jar
 *.mrpack
 pack/.cache/
 

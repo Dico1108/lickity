@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.lickity.core.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.lickity.core.mixin.LickityMixinPlugin",
+  "client": [
+    "ParticleManagerMixin",
+    "BlockEntityRenderDispatcherMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
