@@ -6,7 +6,7 @@ Companion Fabric mod for the Lickity client. Client-side only. Minecraft 1.21.1,
 
 - **HUD overlay:** FPS and ping in the top-left. Toggle with **F8**. Coordinates are off by default;
   turn them on in the config screen. The HUD never shows coordinates while the server asks for
-  reduced debug info.
+  reduced debug info, or while the game's own Reduced Debug Info option is on.
 - **Config screen:** press **F9** to open it. Settings are saved to `config/lickity.json`.
 - **Performance caps** (both off by default; 0 = unlimited, the vanilla behavior):
   - *Particle limit:* drops new particles once the live total reaches the limit (0 = unlimited).
