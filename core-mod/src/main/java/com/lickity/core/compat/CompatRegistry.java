@@ -62,9 +62,13 @@ public final class CompatRegistry {
         if (!loader.isModLoaded(gate.modId())) {
             return false;
         }
-        return loader.getModContainer(gate.modId())
+        boolean apply = loader.getModContainer(gate.modId())
                 .map(container -> versionMatches(container.getMetadata().getVersion(), gate, mixinClassName))
                 .orElse(false);
+        if (apply) {
+            LOGGER.info("Applying compat patch {} for {} {}", mixinClassName, gate.modId(), gate.versionRange());
+        }
+        return apply;
     }
 
     private static boolean versionMatches(Version version, Gate gate, String mixinClassName) {
