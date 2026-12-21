@@ -78,4 +78,8 @@ a license entry.
 Lickity's own code is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
 Third-party mods keep their own licenses. See [THIRD_PARTY.md](THIRD_PARTY.md).
 
-Lickity is not affiliated with Mojang, Microsoft, or any other client.
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
+Lickity is an independent project and is not made by, endorsed by, or connected to Mojang or Microsoft.
+Lickity is maintained by its contributors; the maintainer is responsible for this software.
+Contact: dico1108@colorado.edu (for questions and reports about this project; please do not use chat or forum links).
