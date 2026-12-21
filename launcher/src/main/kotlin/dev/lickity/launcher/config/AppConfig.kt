@@ -70,9 +70,10 @@ data class LauncherSettings(
 object SettingsStore {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
-    fun load(): LauncherSettings = try {
-        if (Files.isRegularFile(AppPaths.settingsFile)) {
-            json.decodeFromString(LauncherSettings.serializer(), Files.readString(AppPaths.settingsFile))
+    /** Returns defaults if the file is missing or unreadable. */
+    fun load(file: Path = AppPaths.settingsFile): LauncherSettings = try {
+        if (Files.isRegularFile(file)) {
+            json.decodeFromString(LauncherSettings.serializer(), Files.readString(file))
         } else {
             LauncherSettings()
         }
@@ -80,8 +81,8 @@ object SettingsStore {
         LauncherSettings()
     }
 
-    fun save(settings: LauncherSettings) {
-        Files.createDirectories(AppPaths.dataDir)
-        Files.writeString(AppPaths.settingsFile, json.encodeToString(LauncherSettings.serializer(), settings))
+    fun save(settings: LauncherSettings, file: Path = AppPaths.settingsFile) {
+        Files.createDirectories(file.parent)
+        Files.writeString(file, json.encodeToString(LauncherSettings.serializer(), settings))
     }
 }

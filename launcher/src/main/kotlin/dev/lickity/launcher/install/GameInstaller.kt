@@ -59,7 +59,8 @@ class GameInstaller(
         return InstalledGame(
             vanilla = vanilla,
             fabric = fabric,
-            classpath = libraries + clientJar,
+            // Path is Iterable<Path> (its segments), so wrap the jar in a list before adding it.
+            classpath = libraries + listOf(clientJar),
             natives = natives,
             assetsDir = assets,
             gameDir = AppPaths.gameDir,
@@ -210,10 +211,21 @@ class GameInstaller(
         lib.sha512?.let { return ExpectedHash(HashAlgo.SHA512, it) }
         lib.sha256?.let { return ExpectedHash(HashAlgo.SHA256, it) }
         lib.sha1?.let { return ExpectedHash(HashAlgo.SHA1, it) }
-        throw IOException("Fabric library ${lib.name} has no hash in its profile; refusing to install it")
+        PINNED_SHA256[lib.name]?.let { return ExpectedHash(HashAlgo.SHA256, it) }
+        throw IOException("Fabric library ${lib.name} has no hash in its profile or pins; refusing to install it")
     }
 
     companion object {
+        /**
+         * Hashes for libraries whose Fabric profile entry has none. Each value was taken from the
+         * jar and checked against the SHA-1 that Fabric publishes next to it on maven.fabricmc.net.
+         * Key: Maven coordinates. Value: SHA-256 of the jar.
+         */
+        private val PINNED_SHA256 = mapOf(
+            "net.fabricmc:intermediary:1.21.1" to "6059157dfb4a536ec151697004f74f6004b7d346b289c2f89849e0e585aa36fa",
+            "net.fabricmc:fabric-loader:0.20.1" to "d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad",
+        )
+
         /** group:artifact:version[:classifier] to the Maven repository path. */
         fun mavenPath(coordinates: String): String {
             val parts = coordinates.split(":")
