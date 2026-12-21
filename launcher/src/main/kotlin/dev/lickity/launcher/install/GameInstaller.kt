@@ -3,6 +3,11 @@ package dev.lickity.launcher.install
 import dev.lickity.launcher.config.AppPaths
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.io.deleteRecursively
+import dev.lickity.launcher.io.deleteStaleStaging
+import dev.lickity.launcher.io.isRegularFileChecked
+import dev.lickity.launcher.io.moveWithRetry
+import dev.lickity.launcher.io.publishDirectory
+import dev.lickity.launcher.io.syncTree
 import dev.lickity.launcher.io.writeAtomic
 import dev.lickity.launcher.mojang.AssetIndex
 import dev.lickity.launcher.mojang.FabricProfile
@@ -17,10 +22,12 @@ import dev.lickity.launcher.net.Hashing
 import dev.lickity.launcher.net.Http
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.pack.PackMod
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ExecutionException
@@ -37,6 +44,13 @@ data class InstalledGame(
     val assetsDir: Path,
     val gameDir: Path,
 )
+
+/**
+ * True when a Fabric profile can be used for this Minecraft version: it names the version it extends, has a main class,
+ * and lists the loader libraries. Fabric always lists them, so a profile without them would save a game that cannot start.
+ */
+internal fun isUsableFabricProfile(profile: FabricProfile, minecraftVersion: String): Boolean =
+    profile.inheritsFrom == minecraftVersion && profile.mainClass.isNotBlank() && profile.libraries.isNotEmpty()
 
 /**
  * Installs Minecraft, Fabric, and the pack mods. Every file is checked against a hash from a trusted source
@@ -86,7 +100,8 @@ class GameInstaller(
             runParallel(tasks, cache)
 
             val natives = installNatives(vanilla)
-            if (modsPresent()) syncMods(settings, cache)
+            // An unreadable managed list stops the install here. Reading it as missing would skip the mod repair silently.
+            if (managedListExists(AppPaths.gameDir)) syncMods(settings, cache)
 
             return InstalledGame(
                 vanilla = vanilla,
@@ -123,10 +138,13 @@ class GameInstaller(
         val entry = fetchManifestEntry()
         if (entry != null) {
             cache.fetchVerified(entry.url, versionFile, ExpectedHash(HashAlgo.SHA1, entry.sha1))
+            // Saved now, not only at the end of the install: a stop before then would leave this file without a record,
+            // and the offline start needs one.
+            cache.save()
         } else {
             cache.lastVerified(versionFile)
                 ?: throw IOException("Minecraft $mcVersion needs a first-time internet connection to download its metadata")
-            log("Offline: using the saved Minecraft metadata")
+            log("Minecraft metadata server unavailable right now; using the saved copy.")
         }
         return json.decodeFromString(VersionJson.serializer(), Files.readString(versionFile))
     }
@@ -150,22 +168,72 @@ class GameInstaller(
         val profileFile = mc.resolve("versions").resolve(id).resolve("$id.json")
         val url = "https://meta.fabricmc.net/v2/versions/loader/$mcVersion/${pack.fabric}/profile/json"
 
-        val body: String = try {
+        // Only the download and its check fall back to the saved copy. A failure to write the file is handled below, so it
+        // is not reported as a server outage.
+        val (profile, bytes) = try {
             val resp = Http.get(url)
             if (resp.status !in 200..299) throw IOException("Fabric profile unavailable (HTTP ${resp.status})")
-            val bytes = resp.body.toByteArray(StandardCharsets.UTF_8)
-            writeAtomic(profileFile, bytes)
-            // Fabric publishes no hash for its profile, so the saved copy's own hash is recorded for later runs.
-            cache.record(profileFile, ExpectedHash(HashAlgo.SHA256, Hashing.hexOf(bytes, HashAlgo.SHA256)))
-            resp.body
+            // Parse before writing, so a 2xx body that is not a profile never replaces the saved copy.
+            val parsed = json.decodeFromString(FabricProfile.serializer(), resp.body)
+            // A profile for another version, or one without its libraries, is rejected here, so it is never saved.
+            if (!isUsableFabricProfile(parsed, mcVersion)) throw SerializationException("Fabric profile is not usable")
+            parsed to resp.body.toByteArray(StandardCharsets.UTF_8)
         } catch (ignored: IOException) {
-            cache.lastVerified(profileFile)
-                ?: throw IOException("Fabric ${pack.fabric} needs a first-time internet connection to download its profile")
-            log("Offline: using the saved Fabric profile")
-            Files.readString(profileFile)
+            return savedFabricProfile(cache, profileFile, "server unavailable right now")
+        } catch (ignored: SerializationException) {
+            return savedFabricProfile(cache, profileFile, "response was not a valid profile")
         }
-        return json.decodeFromString(FabricProfile.serializer(), body)
+        // Fabric publishes no hash for its profile, so the saved copy's own hash is recorded for later runs.
+        val expected = ExpectedHash(HashAlgo.SHA256, Hashing.hexOf(bytes, HashAlgo.SHA256))
+        if (!cache.isCurrent(profileFile, expected)) {
+            try {
+                // Written only when the content changed, so an unchanged file keeps its modification time and the cache
+                // still vouches for it.
+                if (!hasContent(profileFile, bytes)) writeAtomic(profileFile, bytes)
+                cache.record(profileFile, expected)
+                // Saved now, not at the end of the install. A stop before then would leave a changed profile that the
+                // offline start cannot use.
+                cache.save()
+            } catch (e: IOException) {
+                // The downloaded profile is valid, so this start uses it. Only the copy kept for offline starts is missing.
+                log("Could not save the Fabric profile for offline starts: ${e.message}")
+            }
+        }
+        return profile
     }
+
+    /**
+     * The saved Fabric profile, used when the server gives no usable one. The cache must still vouch for the file,
+     * and the file must parse. Otherwise the install stops with the first-time error, because there is no profile
+     * to start the game with.
+     */
+    private fun savedFabricProfile(cache: VerifiedFiles, profileFile: Path, reason: String): FabricProfile {
+        val saved = if (cache.lastVerified(profileFile) != null && Files.isRegularFile(profileFile)) {
+            try {
+                json.decodeFromString(FabricProfile.serializer(), Files.readString(profileFile))
+                    .takeIf { isUsableFabricProfile(it, mcVersion) }
+            } catch (ignored: IOException) {
+                null
+            } catch (ignored: SerializationException) {
+                null
+            }
+        } else {
+            null
+        }
+        if (saved == null) {
+            throw IOException("Fabric ${pack.fabric} needs a first-time internet connection to download its profile")
+        }
+        log("Fabric metadata $reason; using the saved copy.")
+        return saved
+    }
+
+    /** True if [path] already holds exactly [bytes]. A file that cannot be read counts as different. */
+    private fun hasContent(path: Path, bytes: ByteArray): Boolean =
+        try {
+            Files.isRegularFile(path) && Files.readAllBytes(path).contentEquals(bytes)
+        } catch (ignored: IOException) {
+            false
+        }
 
     /** Vanilla libraries first. Fabric's entries replace vanilla entries with the same group and artifact. */
     private fun collectClasspath(vanilla: VersionJson, fabric: FabricProfile): List<Path> {
@@ -252,20 +320,27 @@ class GameInstaller(
         ).take(KEY_LENGTH)
         val natives = mc.resolve("natives")
         val dir = natives.resolve("$mcVersion-$key")
-        val marker = dir.resolve(COMPLETE_MARKER)
-        if (Files.isRegularFile(marker) && Files.readString(marker).trim() == key) return dir
+        if (hasCompleteMarker(dir, key)) return dir
 
-        // Extract into a fresh folder, then rename it into place, so an interrupted extraction is never reused.
-        val partial = natives.resolve("$mcVersion-$key.partial")
-        deleteRecursively(partial)
-        Files.createDirectories(partial)
-        for (artifact in nativeArtifacts) {
-            extractNativeJar(libraryFile(artifact.path), partial)
+        // Extract into a private staging folder, then publish it under the final name only when it is complete.
+        // Each launcher extracts into its own staging folder, so an interrupted extraction is never reused.
+        Files.createDirectories(natives)
+        // Earlier builds extracted into a folder named without the dash after ".partial". It is removed as they did.
+        deleteRecursively(natives.resolve("$mcVersion-$key.partial"))
+        val prefix = "$mcVersion-$key.partial-"
+        deleteStaleStaging(natives, prefix)
+        val staging = Files.createTempDirectory(natives, prefix)
+        try {
+            for (artifact in nativeArtifacts) {
+                extractNativeJar(libraryFile(artifact.path), staging)
+            }
+            Files.writeString(staging.resolve(COMPLETE_MARKER), key)
+            // Every file is flushed before the rename, so a power cut cannot leave a published folder with empty files.
+            syncTree(staging)
+            return publishDirectory(staging, dir, COMPLETE_MARKER) { folder -> holdsCompleteMarker(folder, key) }
+        } finally {
+            runCatching { deleteRecursively(staging) }
         }
-        Files.writeString(partial.resolve(COMPLETE_MARKER), key)
-        deleteRecursively(dir)
-        Files.move(partial, dir)
-        return dir
     }
 
     /** Extracts a LWJGL native library into [destination], skipping META-INF. Entries may not leave [destination]. */
@@ -285,9 +360,11 @@ class GameInstaller(
     /**
      * Brings the instance's mods in line with the pack and the user's settings.
      *
-     * Every wanted mod is downloaded into a staging folder first. Nothing in mods/ changes unless all of them
-     * verify, so a failed update never leaves a mix of old and new mods behind. Mods that are already verified and
-     * unchanged are skipped.
+     * Every wanted mod is downloaded and verified in a staging folder first, so a failed download changes nothing
+     * in mods/. Each jar then replaces its old copy with an atomic rename, retried briefly on Windows. If a rename
+     * still fails, the sync stops with an error, and mods/ can hold a mix of old and new jars until a later sync
+     * succeeds. install() repairs the mods only when the managed list exists (see managedListExists), so a failed
+     * repair there also stops the install. Mods that are already verified and unchanged are skipped.
      */
     private fun syncMods(settings: LauncherSettings, cache: VerifiedFiles) {
         val modsDir = AppPaths.gameDir.resolve("mods")
@@ -302,9 +379,9 @@ class GameInstaller(
             isVerified(cache, modsDir.resolve(mod.filename), ExpectedHash(HashAlgo.SHA512, mod.sha512))
         }
         if (needed.isNotEmpty()) {
-            val staging = modsDir.resolve(STAGING_DIR)
-            deleteRecursively(staging)
-            Files.createDirectories(staging)
+            // Each sync downloads into its own folder, so two launcher windows never delete each other's downloads.
+            deleteStaleStaging(modsDir, STAGING_PREFIX)
+            val staging = Files.createTempDirectory(modsDir, "$STAGING_PREFIX-")
             try {
                 runParallel(
                     needed.map { mod ->
@@ -314,7 +391,7 @@ class GameInstaller(
                 )
                 for (mod in needed) {
                     val target = modsDir.resolve(mod.filename)
-                    Files.move(
+                    moveWithRetry(
                         staging.resolve(mod.filename),
                         target,
                         StandardCopyOption.REPLACE_EXISTING,
@@ -324,24 +401,16 @@ class GameInstaller(
                     log("Installed ${mod.name}")
                 }
             } finally {
-                deleteRecursively(staging)
+                // A leftover staging folder is ignored, so a failed removal cannot hide the error that stopped the sync.
+                runCatching { deleteRecursively(staging) }
+                // The staging downloads are no longer needed, so the cache forgets them rather than growing with each update.
+                cache.forgetFolder(staging)
             }
         }
 
-        // Remove jars the launcher installed earlier that the pack no longer lists. Only plain jar names are accepted,
-        // so an edited list cannot make the launcher delete anything outside the mods folder.
+        // Jars the launcher installed earlier that the pack no longer lists are removed first (see removeUnlistedMods).
         val managedList = modsDir.resolve(MANAGED_LIST)
-        if (Files.isRegularFile(managedList)) {
-            for (line in Files.readAllLines(managedList)) {
-                val name = line.trim()
-                if (name.isEmpty() || name in wantedNames) continue
-                if (!isSafeJarName(name)) {
-                    log("Skipped an unexpected name in the mod list: $name")
-                    continue
-                }
-                if (Files.deleteIfExists(modsDir.resolve(name))) log("Removed a mod no longer in the pack: $name")
-            }
-        }
+        removeUnlistedMods(modsDir, managedList, wantedNames, log)
         val listText = wantedNames.sorted().joinToString(separator = "", postfix = "") { "$it\n" }
         writeAtomic(managedList, listText.toByteArray(StandardCharsets.UTF_8))
     }
@@ -388,7 +457,8 @@ class GameInstaller(
 
         private const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         private const val ASSET_BASE = "https://resources.download.minecraft.net"
-        private const val STAGING_DIR = ".lickity-staging"
+        /** Prefix of the per-sync staging folders in mods/. Folders left by an interrupted sync are removed after an hour. */
+        private const val STAGING_PREFIX = ".lickity-staging"
         private const val MANAGED_LIST = ".lickity-managed"
         private const val COMPLETE_MARKER = ".lickity-complete"
         private const val KEY_LENGTH = 16
@@ -398,9 +468,89 @@ class GameInstaller(
 
         fun isSafeJarName(name: String): Boolean = SAFE_JAR_NAME.matches(name)
 
-        /** True once the pack mods have been installed for this instance. */
-        fun modsPresent(): Boolean =
-            Files.isRegularFile(AppPaths.gameDir.resolve("mods").resolve(MANAGED_LIST))
+        /**
+         * True if [folder] holds the completion marker for [key], which is written last when extraction finishes. A marker
+         * that cannot be read, or whose bytes are not text, counts as missing, so the folder is extracted again.
+         */
+        internal fun hasCompleteMarker(folder: Path, key: String): Boolean = try {
+            holdsCompleteMarker(folder, key)
+        } catch (ignored: IOException) {
+            false
+        }
+
+        /**
+         * As [hasCompleteMarker], but a read error is thrown, so publishing keeps the folder instead of replacing it. A marker
+         * removed between the check and the read is missing, not an error. [read] is a parameter only so that a test can make
+         * the read fail.
+         */
+        internal fun holdsCompleteMarker(folder: Path, key: String, read: (Path) -> ByteArray = Files::readAllBytes): Boolean {
+            val marker = folder.resolve(COMPLETE_MARKER)
+            if (!isRegularFileChecked(marker)) return false
+            val bytes = try {
+                read(marker)
+            } catch (removed: NoSuchFileException) {
+                return false
+            }
+            // Bytes that are not UTF-8 decode to replacement characters, which never equal the key.
+            return String(bytes, StandardCharsets.UTF_8).trim() == key
+        }
+
+        /**
+         * True once the pack mods have been installed for this instance. A list that cannot be inspected counts as not
+         * installed here, so Play stays off until the list can be read. install() uses [managedListExists] instead, which
+         * stops with an error.
+         */
+        fun modsPresent(gameDir: Path = AppPaths.gameDir): Boolean = try {
+            managedListExists(gameDir)
+        } catch (ignored: IOException) {
+            false
+        }
+
+        /**
+         * True if the managed mod list exists in [gameDir]. A list that cannot be inspected throws, so the caller stops with
+         * an error. A missing list is not an error.
+         */
+        internal fun managedListExists(gameDir: Path): Boolean =
+            isRegularFileChecked(gameDir.resolve("mods").resolve(MANAGED_LIST))
+
+        /**
+         * Removes the jars that the managed list names and the pack no longer wants. Only plain jar names are accepted, so an
+         * edited list cannot make the launcher delete anything outside [modsDir]. A list that cannot be inspected throws
+         * before anything is removed, so a sync cannot overwrite the list and forget the jars it names. A missing list
+         * removes nothing. A listed name that may be the file of a jar the pack still wants is kept, even when its letter
+         * case differs (see [isWantedJarUnderAnotherCase]).
+         */
+        internal fun removeUnlistedMods(modsDir: Path, managedList: Path, wantedNames: Set<String>, log: (String) -> Unit) {
+            if (isRegularFileChecked(managedList)) {
+                val entries = directoryEntryNames(modsDir)
+                for (line in Files.readAllLines(managedList)) {
+                    val name = line.trim()
+                    if (name.isEmpty() || name in wantedNames) continue
+                    if (!isSafeJarName(name)) {
+                        log("Skipped an unexpected name in the mod list: $name")
+                        continue
+                    }
+                    if (isWantedJarUnderAnotherCase(name, wantedNames, entries)) continue
+                    if (Files.deleteIfExists(modsDir.resolve(name))) log("Removed a mod no longer in the pack: $name")
+                }
+            }
+        }
+
+        /**
+         * True when [name] may be the file of a jar the pack still wants under a name that differs from it only in letter case,
+         * so it must be kept. It is removed only when the folder lists both spellings as separate entries: then they are two
+         * files, as on Linux or in a case-sensitive Windows folder. On Windows and in default macOS folders the two spellings
+         * are one file, and the listing shows only one of them. The listing is used instead of [Files.isSameFile], because on
+         * a case-sensitive Windows folder that call reports the two spellings as the same file.
+         */
+        private fun isWantedJarUnderAnotherCase(name: String, wantedNames: Set<String>, entries: Set<String>): Boolean =
+            wantedNames.any { wanted ->
+                wanted != name && wanted.equals(name, ignoreCase = true) && !(name in entries && wanted in entries)
+            }
+
+        /** The names of the entries in [modsDir], spelled as the folder stores them. */
+        private fun directoryEntryNames(modsDir: Path): Set<String> =
+            Files.newDirectoryStream(modsDir).use { stream -> stream.mapTo(HashSet()) { it.fileName.toString() } }
 
         /**
          * SHA-256 pins for the two Fabric libraries whose profile entries list no hash. Each value is the hash of the

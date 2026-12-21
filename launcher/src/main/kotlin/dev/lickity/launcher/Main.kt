@@ -39,6 +39,7 @@ import dev.lickity.launcher.config.SettingsStore
 import dev.lickity.launcher.diagnostics.Diagnostics
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.launch.GameLauncher
+import dev.lickity.launcher.launch.LaunchClaim
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.runtime.JavaRuntime
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
 import java.io.IOException
+import java.nio.file.Files
 import java.net.URI
 import java.net.http.HttpTimeoutException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -61,6 +63,10 @@ private const val DISCLAIMER = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED 
 /** Lines kept on screen, and how often queued lines are shown. */
 private const val LOG_LINES = 300
 private const val LOG_REFRESH_MS = 250L
+
+/** Shown when another window holds the claim on the game folder, or when that window's game is still closing. */
+private const val OTHER_WINDOW_MESSAGE =
+    "Another Lickity window is busy with this game folder, or Minecraft is still closing. Wait a moment, then try again."
 
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
 class LauncherModel(private val scope: CoroutineScope) {
@@ -105,7 +111,36 @@ class LauncherModel(private val scope: CoroutineScope) {
                 flushLog()
             }
         }
+        // Crash reports from earlier sessions can hold an access token. Clean them once, off the UI thread.
+        scope.launch(Dispatchers.IO) { redactCrashReportsIfIdle() }
     }
+
+    /**
+     * Cleans the crash reports in the game folder. It runs only while this window can take the folder's claim and no game
+     * is running there. A game that a closed window left running holds no claim, so its lock is checked as well. A game
+     * that is starting or running is never rewritten underneath.
+     */
+    private fun redactCrashReportsIfIdle() {
+        if (!Files.isDirectory(AppPaths.gameDir)) return
+        val claim = runCatching { LaunchClaim.tryAcquire(AppPaths.gameDir) }.getOrNull() ?: return
+        try {
+            if (GameLauncher.isGameRunning(AppPaths.gameDir)) return
+            GameLauncher.redactCrashReports(AppPaths.gameDir)
+        } finally {
+            claim.release()
+        }
+    }
+
+    /**
+     * What the window shows when another window holds the game folder's claim. If that window is running Minecraft, the
+     * player must close the game there. Otherwise the other window is installing, so waiting is the right advice.
+     */
+    private fun busyMessage(): String =
+        if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+            "Minecraft is running from another Lickity window. Close it there, then try again."
+        } else {
+            OTHER_WINDOW_MESSAGE
+        }
 
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         _settings.update(transform)
@@ -193,7 +228,19 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
         _busy.value = true
         scope.launch(Dispatchers.IO) {
+            var claim: LaunchClaim? = null
             try {
+                // The claim keeps another window from changing the mods, or starting Minecraft, at the same time.
+                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                if (acquired == null) {
+                    status(busyMessage())
+                    return@launch
+                }
+                claim = acquired
+                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                    status("Close Minecraft before changing mods.")
+                    return@launch
+                }
                 val pack = PackManifest.load()
                 GameInstaller(pack, ::status).installMods(_settings.value)
                 _modsInstalled.value = true
@@ -202,6 +249,7 @@ class LauncherModel(private val scope: CoroutineScope) {
                 Diagnostics.record("install mods", e)
                 status("Could not install mods: ${friendly(e)}")
             } finally {
+                claim?.release()
                 _busy.value = false
             }
         }
@@ -227,24 +275,44 @@ class LauncherModel(private val scope: CoroutineScope) {
         if (_busy.value || _gameRunning.value) return
         _busy.value = true
         scope.launch(Dispatchers.IO) {
+            var claim: LaunchClaim? = null
+            // Set once the game has taken the claim. Until then this window releases it on the way out.
+            var handedToGame = false
             try {
+                // Taken before anything else, so two windows can never prepare or start Minecraft in one folder at once.
+                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                if (acquired == null) {
+                    status(busyMessage())
+                    return@launch
+                }
+                claim = acquired
+                // This launcher only knows the games it started, so a game from another launcher window is checked for here.
+                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                    status("Minecraft is already running, or its lock file cannot be read. Close Minecraft before starting another copy.")
+                    return@launch
+                }
                 val pack = PackManifest.load()
                 val javaExe = JavaRuntime.ensureInstalled(::status)
                 // Checks everything again. After the first run this is quick, and any damaged or missing file is repaired.
                 val game = GameInstaller(pack, ::status).install(_settings.value)
+                val left = _settings.value.removedJvmOptions()
+                if (left.isNotEmpty()) appendLog("Left out of the JVM options: ${left.joinToString(" ")}")
                 val command = GameLauncher.buildCommand(javaExe, game, _settings.value, session)
                 status("Starting Minecraft...")
-                val process = GameLauncher.start(command, game.gameDir, ::appendLog)
+                val process = GameLauncher.start(command, game.gameDir, acquired, ::appendLog)
+                handedToGame = true
                 _gameRunning.value = true
+                status("Minecraft is running. Logs are in ${AppPaths.logsDir}")
+                // Attached last. If the game has already exited, this runs at once, and its "closed" message must be the one shown.
                 process.onExit().thenRun {
                     _gameRunning.value = false
                     status("Minecraft closed. Logs are in ${AppPaths.logsDir}")
                 }
-                status("Minecraft is running. Logs are in ${AppPaths.logsDir}")
             } catch (e: Exception) {
                 Diagnostics.record("play", e)
                 status("Could not start: ${friendly(e)}")
             } finally {
+                if (!handedToGame) claim?.release()
                 _busy.value = false
             }
         }

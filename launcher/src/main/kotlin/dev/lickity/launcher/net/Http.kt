@@ -1,5 +1,6 @@
 package dev.lickity.launcher.net
 
+import dev.lickity.launcher.io.moveWithRetry
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -7,7 +8,6 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -39,17 +39,16 @@ object Http {
     /** A download that makes no progress for this long is cut off, so a stalled connection cannot hang the launcher. */
     private const val IDLE_LIMIT_NANOS = 120_000_000_000L
 
-    /** Windows can refuse a rename for a moment while antivirus scans a new file. These limits bound the retries. */
-    private const val MOVE_ATTEMPTS = 5
-    private const val MOVE_RETRY_MS = 200L
-
     private val watchdog = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "lickity-http-watchdog").apply { isDaemon = true }
     }
 
     private val HEX = HexFormat.of()
 
-    data class Result(val status: Int, val body: String)
+    /** A response. [body] can hold sign-in codes and tokens, so [toString] reports only its length. */
+    data class Result(val status: Int, val body: String) {
+        override fun toString(): String = "Result(status=$status, body=<${body.length} characters>)"
+    }
 
     /**
      * GET request. [sensitive] requests never follow redirects. It defaults to true when headers are sent,
@@ -110,22 +109,9 @@ object Http {
             check(actual == expected.normalized) {
                 "Hash mismatch for ${dest.fileName}: expected ${expected.normalized}, got $actual"
             }
-            moveIntoPlace(temp, dest)
+            moveWithRetry(temp, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } finally {
             runCatching { Files.deleteIfExists(temp) }
-        }
-    }
-
-    /** Renames [from] over [to] atomically, retrying briefly if Windows reports the file as locked. */
-    private fun moveIntoPlace(from: Path, to: Path) {
-        for (attempt in 1..MOVE_ATTEMPTS) {
-            try {
-                Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                return
-            } catch (e: AccessDeniedException) {
-                if (attempt == MOVE_ATTEMPTS) throw e
-                Thread.sleep(MOVE_RETRY_MS * attempt)
-            }
         }
     }
 

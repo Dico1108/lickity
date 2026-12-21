@@ -16,8 +16,11 @@ password. It receives tokens from Microsoft, Xbox Live, and Minecraft services.
 
 The ID is **never** committed to this repository. The launcher reads it from one of:
 
-- the environment variable `LICKITY_AZURE_CLIENT_ID`, or
-- `launcher/local.properties`, key `azure.clientId`. This file is gitignored.
+- the environment variable `LICKITY_AZURE_CLIENT_ID`. This works in every build.
+- `launcher/local.properties`, key `azure.clientId`. This file is gitignored. The launcher reads it only
+  in development runs started with `./gradlew run`, which set the `lickity.dev` property. An installed build
+  does not set that property, so it ignores the file. The file is read from the folder the launcher is
+  started in. Installed builds use the environment variable instead.
 
 ```properties
 # launcher/local.properties  (do not commit)
@@ -38,10 +41,29 @@ azure.clientId=00000000-0000-0000-0000-000000000000
 
 ## Security notes
 
-- Tokens are held **in memory only** in this version. Nothing is written to disk, so you sign
+- The launcher holds tokens **in memory only**, and it does not write them to disk, so you sign
   in again each time you open the launcher. Persisting refresh tokens would need OS-backed
-  secure storage, which is not built yet.
-- The access token is passed to the game on its command line, as all launchers do. Other
-  programs running as your user can see process command lines, so don't run untrusted software
-  while you play.
+  secure storage, which is not built yet. The game does receive the token on its command line,
+  see below.
 - Sign-in requests go only to the Microsoft, Xbox, and Minecraft hosts listed above.
+
+### Access-token exposure
+
+- Minecraft receives the access token as the `--accessToken` program argument, as all launchers do.
+  Other programs running as your user can see process command lines, so don't run untrusted
+  software while you play.
+- The launcher leaves out the JVM options that would write the command line, and so the token, to a
+  file or to the game's output, and the options that would send it to another host (`-Dminecraft.api.*`). It always sets
+  `-XX:+PerfDisableSharedMem`, so the JVM does not write a performance data file, which would hold the command line, and
+  `-XX:-CreateCoredumpOnCrash`, so a crash does not write a dump of the process memory, which would hold the token.
+  The full list is in [JVM_FLAGS.md](JVM_FLAGS.md#options-the-launcher-removes). It covers the known
+  channels only. It is not a complete list of JVM options, and options set in environment variables,
+  such as `JDK_JAVA_OPTIONS`, are not filtered.
+- A JVM crash report (`hs_err_pid*.log`) in the game folder can contain that command line, and with it the token.
+  A replay log (`replay_pid*.log`, including `replay_pid*_compid*.log`) is cleaned the same way, but whether it holds
+  the command line has not been checked. The launcher replaces the token in those files with `<redacted>` when a game
+  exits, if the launcher window that started it is still open. It also does so when the launcher starts, if no game is
+  running from that folder and no other Lickity window is using it. A crash minidump (`hs_err_pid*.mdmp`) holds the whole
+  process memory, so the token in it cannot be replaced. The launcher deletes such a dump at the same times. A game that
+  outlives its window is therefore not cleaned up when it exits, and it is not cleaned up at the next start while it
+  runs. Still, check a crash report before you post it anywhere.

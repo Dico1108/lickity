@@ -5,6 +5,7 @@ import dev.lickity.launcher.net.ExpectedHash
 import dev.lickity.launcher.net.HashAlgo
 import dev.lickity.launcher.net.Http
 import java.io.IOException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -54,16 +55,25 @@ internal class VerifiedFiles private constructor(private val file: Path) {
         record(dest, expected)
     }
 
+    /** Forgets every file under [folder]. Call this when the folder is removed, so its entries do not pile up in the cache. */
+    fun forgetFolder(folder: Path) {
+        val prefix = key(folder) + FileSystems.getDefault().separator
+        if (entries.keys.removeIf { it.startsWith(prefix) }) dirty = true
+    }
+
     /** Writes the cache to disk. Failures are ignored: the cache is an optimization only. */
     fun save() {
         if (!dirty) return
+        // Cleared before the snapshot, so a change made while saving is written by the next save.
+        dirty = false
         val text = entries.entries.sortedBy { it.key }.joinToString(separator = "") { (path, e) ->
             listOf(path, e.size, e.mtime, e.algo.name, e.hex).joinToString(separator = "\t", postfix = "\n")
         }
         try {
             writeAtomic(file, text.toByteArray(Charsets.UTF_8))
         } catch (ignored: IOException) {
-            // Best effort: a missing cache only costs time on the next start.
+            // Best effort: a missing cache only costs time on the next start. The change stays pending for the next save.
+            dirty = true
         }
     }
 

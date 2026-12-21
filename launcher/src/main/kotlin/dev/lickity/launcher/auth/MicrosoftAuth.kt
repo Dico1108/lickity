@@ -1,9 +1,11 @@
 package dev.lickity.launcher.auth
 
 import dev.lickity.launcher.net.Http
+import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,6 +30,9 @@ object MicrosoftAuth {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** An OAuth error code such as invalid_client. Anything else is not shown, because it could be a token or a quote. */
+    private val ERROR_CODE = Regex("[a-z_]{1,40}")
+
     @Serializable
     data class DeviceCode(
         val device_code: String,
@@ -36,7 +41,11 @@ object MicrosoftAuth {
         val expires_in: Int,
         val interval: Int,
         val message: String? = null,
-    )
+    ) {
+        /** Never print device_code: the token poll sends it, and this object can end up in logs or error text. */
+        override fun toString(): String =
+            "DeviceCode(user_code=$user_code, verification_uri=$verification_uri, expires_in=$expires_in, interval=$interval)"
+    }
 
     /** A signed-in Minecraft account, ready to pass to the game. */
     data class Session(val username: String, val uuid: String, val accessToken: String) {
@@ -50,7 +59,7 @@ object MicrosoftAuth {
     fun startDeviceFlow(clientId: String): DeviceCode {
         val resp = Http.postForm(DEVICE_CODE_URL, mapOf("client_id" to clientId, "scope" to SCOPE))
         if (resp.status !in 200..299) throw AuthException("Device code request failed (HTTP ${resp.status})")
-        return json.decodeFromString(DeviceCode.serializer(), resp.body)
+        return decodeResponse(DeviceCode.serializer(), resp.body, "starting sign-in")
     }
 
     /** Step 2: poll until the player approves in the browser, or the code expires. */
@@ -67,16 +76,16 @@ object MicrosoftAuth {
                     "device_code" to code.device_code,
                 ),
             )
-            val body = json.parseToJsonElement(resp.body).jsonObject
+            val body = parseResponseObject(resp.body, "waiting for approval")
             if (resp.status in 200..299) {
                 return body.getValue("access_token").jsonPrimitive.content
             }
-            when (val error = body["error"]?.jsonPrimitive?.content) {
+            when (val error = errorCodeOf(body)) {
                 "authorization_pending" -> Unit
                 "slow_down" -> intervalMs += 5_000L
                 "authorization_declined" -> throw AuthException("Sign-in was declined.")
                 "expired_token" -> throw AuthException("The sign-in code expired. Try again.")
-                else -> throw AuthException("Microsoft sign-in failed: ${error ?: "HTTP ${resp.status}"}")
+                else -> throw AuthException(pollFailureMessage(resp.status, error))
             }
         }
         throw AuthException("The sign-in code expired. Try again.")
@@ -121,7 +130,7 @@ object MicrosoftAuth {
         val body = """{"identityToken":"XBL3.0 x=$uhs;$xstsToken"}"""
         val resp = Http.postJson(MC_LOGIN_URL, body)
         if (resp.status !in 200..299) throw AuthException("Minecraft login failed (HTTP ${resp.status})")
-        return json.parseToJsonElement(resp.body).jsonObject.getValue("access_token").jsonPrimitive.content
+        return parseResponseObject(resp.body, "signing in to Minecraft").getValue("access_token").jsonPrimitive.content
     }
 
     /** True if the account has a Minecraft Java Edition entitlement. */
@@ -131,7 +140,7 @@ object MicrosoftAuth {
             // A failed check is not the same as "no license", so it is reported as a failure.
             throw AuthException("Could not check the Minecraft license (HTTP ${resp.status}). Try again in a few minutes.")
         }
-        val items = json.parseToJsonElement(resp.body).jsonObject["items"]?.jsonArray ?: return false
+        val items = parseResponseObject(resp.body, "checking the Minecraft license")["items"]?.jsonArray ?: return false
         return items.any { item ->
             val name = item.jsonObject["name"]?.jsonPrimitive?.content.orEmpty()
             name == "game_minecraft" || name == "product_minecraft"
@@ -147,18 +156,61 @@ object MicrosoftAuth {
             )
         }
         if (resp.status !in 200..299) throw AuthException("Could not load the Minecraft profile (HTTP ${resp.status})")
-        val obj: JsonObject = json.parseToJsonElement(resp.body).jsonObject
+        val obj: JsonObject = parseResponseObject(resp.body, "loading the Minecraft profile")
         val id = obj.getValue("id").jsonPrimitive.content
         val name = obj.getValue("name").jsonPrimitive.content
         return name to formatUuid(id)
     }
 
     private fun tokenAndUhs(body: String): Pair<String, String> {
-        val obj = json.parseToJsonElement(body).jsonObject
+        val obj = parseResponseObject(body, "signing in with Xbox Live")
         val token = obj.getValue("Token").jsonPrimitive.content
         val uhs = obj.getValue("DisplayClaims").jsonObject.getValue("xui").jsonArray[0]
             .jsonObject.getValue("uhs").jsonPrimitive.content
         return token to uhs
+    }
+
+    /**
+     * Parses a response body as a JSON object. Parser messages can quote the body, and Diagnostics logs exception
+     * messages, so the original exception is dropped and only a fixed message is thrown.
+     */
+    internal fun parseResponseObject(body: String, step: String): JsonObject {
+        return try {
+            json.parseToJsonElement(body).jsonObject
+        } catch (ignored: Exception) {
+            throw AuthException(
+                "Microsoft sign-in returned a response that could not be read while $step. Try again.",
+            )
+        }
+    }
+
+    /** Microsoft's OAuth error code from a token response, when the value is a plain code such as invalid_client. */
+    internal fun errorCodeOf(body: JsonObject): String? =
+        (body["error"] as? JsonPrimitive)?.content?.takeIf { ERROR_CODE.matches(it) }
+
+    /**
+     * The message for a failed token poll. The OAuth code is shown, because it tells a misconfigured Azure application
+     * (invalid_client) apart from a network fault. The response body is never shown, because it can hold a device code.
+     */
+    internal fun pollFailureMessage(status: Int, errorCode: String?): String =
+        if (errorCode == null) {
+            "Microsoft sign-in failed (HTTP $status)"
+        } else {
+            "Microsoft sign-in failed: $errorCode (HTTP $status)"
+        }
+
+    /**
+     * Decodes a response body as [serializer]'s type. As with [parseResponseObject], the parser's message is not
+     * kept, because it can quote the body, and sign-in responses carry codes and tokens.
+     */
+    internal fun <T> decodeResponse(serializer: DeserializationStrategy<T>, body: String, step: String): T {
+        return try {
+            json.decodeFromString(serializer, body)
+        } catch (ignored: Exception) {
+            throw AuthException(
+                "Microsoft sign-in returned a response that could not be read while $step. Try again.",
+            )
+        }
     }
 
     /** Minecraft returns UUIDs without dashes. The game expects the dashed form. */

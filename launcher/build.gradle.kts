@@ -43,6 +43,12 @@ compose.desktop {
     }
 }
 
+// Development runs (gradlew run) may read launcher/local.properties for the Azure client ID.
+// Installed builds never set this property, so they read only the environment variable.
+tasks.withType(org.gradle.api.tasks.JavaExec::class.java).matching { it.name == "run" }.configureEach {
+    systemProperty("lickity.dev", "true")
+}
+
 tasks.test {
     useJUnitPlatform()
 }
