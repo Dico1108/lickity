@@ -48,11 +48,31 @@ This is a source-available license, not an open-source license. Its key terms:
   review this. Get a legal opinion before a public release that promotes Sodium as part
   of Lickity.
 
-## Flagged, not included (license review needed)
+## Included as optional, off by default (use-restricted license)
 
-| Mod | Modrinth | License reported | Reason |
-|-----|----------|------------------|--------|
-| Entity Culling | https://modrinth.com/mod/entityculling | LicenseRef-tr7zw-Protective-License | Custom license that the maintainer has not been verified to allow redistribution or referencing. Needs review. |
+| Mod | Modrinth | Version (1.21.1, Fabric) | License | Side |
+|-----|----------|--------------------------|---------|------|
+| Entity Culling | https://modrinth.com/mod/entityculling | 1.12.3 | LicenseRef-tr7zw-Protective-License | client |
+
+**License:** tr7zw Protective License (copyright tr7zw, 2021). Full text:
+https://github.com/tr7zw/EntityCulling/blob/master/LICENSE-EntityCulling. Its key terms:
+
+- Use, modify, and compile are permitted, **but the software may not be used to get
+  a) a commercial advantage, or b) monetary compensation.**
+- It is not an open-source license. The use restriction is more restrictive than GPL-3.0, so
+  Lickity's GPL-3.0 cannot cover it.
+
+**How Lickity handles it:**
+- Entity Culling is **optional and off by default** (`pack/mods/entityculling.pw.toml`,
+  `[option] default = false`).
+- Lickity does **not** bundle it. It references the Modrinth file by hash.
+- Lickity is free, accepts no money, and runs no paid service. Under that reading it stays
+  within the license. The term "commercial advantage" is undefined, so any future sponsorship,
+  paid tier, or commercial use would need a new review first.
+
+## Excluded
+
+None of the candidate mods are currently excluded.
 
 ## Lickity's own code
 

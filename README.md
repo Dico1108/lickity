@@ -24,7 +24,9 @@ Minecraft **1.21.1** with **Fabric** and these mods:
 PolyForm Shield 1.0.0, is not open source. Enable it only if you accept those terms. See
 [THIRD_PARTY.md](THIRD_PARTY.md).
 
-**Not included:** Entity Culling. Its license needs review first.
+**Optional:** Entity Culling (skips rendering of hidden entities). It is **off by default**
+because its license forbids commercial advantage or monetary compensation. See
+[THIRD_PARTY.md](THIRD_PARTY.md).
 
 Mods are referenced, not bundled. Your launcher downloads each jar from Modrinth and checks its
 SHA-512 hash.
