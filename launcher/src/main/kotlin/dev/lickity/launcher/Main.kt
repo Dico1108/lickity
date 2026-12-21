@@ -68,13 +68,24 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _settings = MutableStateFlow(SettingsStore.load())
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
 
+    private val _settingsNotice = MutableStateFlow<String?>(null)
+    /** Shown next to Save on the Settings page. Cleared when a setting changes. */
+    val settingsNotice: StateFlow<String?> = _settingsNotice.asStateFlow()
+
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         _settings.update(transform)
+        _settingsNotice.value = null
     }
 
     fun saveSettings() {
-        SettingsStore.save(_settings.value)
-        _status.value = "Settings saved."
+        try {
+            SettingsStore.save(_settings.value)
+            _settingsNotice.value = "Saved."
+            status("Settings saved to ${dev.lickity.launcher.config.AppPaths.settingsFile}")
+        } catch (e: Exception) {
+            _settingsNotice.value = "Not saved: ${e.message ?: e::class.simpleName}"
+            status("Could not save settings: ${e.message ?: e::class.simpleName}")
+        }
     }
 
     private fun status(message: String) {
@@ -202,6 +213,7 @@ fun LauncherScreen() {
 @Composable
 private fun SettingsPanel(model: LauncherModel) {
     val settings by model.settings.collectAsState()
+    val notice by model.settingsNotice.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Memory: ${settings.maxMemoryMb} MB")
         Slider(
@@ -230,6 +242,9 @@ private fun SettingsPanel(model: LauncherModel) {
             )
             Text("Entity Culling (no commercial use, see THIRD_PARTY.md)")
         }
-        Button(onClick = { model.saveSettings() }) { Text("Save") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { model.saveSettings() }) { Text("Save") }
+            notice?.let { Text(it) }
+        }
     }
 }
