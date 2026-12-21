@@ -6,7 +6,8 @@
   "plugin": "com.lickity.core.mixin.LickityMixinPlugin",
   "client": [
     "ParticleManagerMixin",
-    "BlockEntityRenderDispatcherMixin"
+    "BlockEntityRenderDispatcherMixin",
+    "RainSplashThrottleMixin"
   ],
   "injectors": {
     "defaultRequire": 1

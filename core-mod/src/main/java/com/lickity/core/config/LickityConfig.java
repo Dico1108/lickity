@@ -30,6 +30,11 @@ public final class LickityConfig {
     // Performance caps (0 = unlimited)
     public int particleLimit = 4000;
     public int blockEntityRenderDistance = 96;
+    /** Run rain splash particles every N client ticks. 1 = vanilla (every tick). */
+    public int rainSplashInterval = 1;
+
+    // Per-mod compat patches (see compat.CompatRegistry)
+    public boolean compatPatchesEnabled = true;
 
     public static LickityConfig get() {
         return instance;

@@ -3,9 +3,9 @@
 Lickity is a performance-focused Minecraft Java Edition client. It is built for speed
 only: no cosmetics, no social features, no telemetry, and no gameplay advantages.
 
-> **Status: Phase 1 (performance pack).** The launcher and the companion mod are not yet
-> built. For now, Lickity is a curated, hash-checked set of performance mods plus
-> documentation.
+> **Status: Phases 1–3.** The performance pack, the companion mod (`core-mod/`), and the
+> compat-patch framework with profiling docs are in place. The launcher (Phase 4) is not built
+> yet. The core mod compiles but has not been run in-game.
 
 <!-- Screenshot placeholders: add once the HUD and launcher exist -->
 <!-- ![HUD](docs/images/hud-placeholder.png) -->

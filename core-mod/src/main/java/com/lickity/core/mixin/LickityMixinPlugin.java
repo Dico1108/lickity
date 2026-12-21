@@ -1,6 +1,6 @@
 package com.lickity.core.mixin;
 
-import net.fabricmc.loader.api.FabricLoader;
+import com.lickity.core.compat.CompatRegistry;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
@@ -8,16 +8,12 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Gates mixins by mod presence.
+ * Decides whether a mixin applies.
  *
- * Any mixin in {@code com.lickity.core.compat.<modid>.*} is applied only when a mod with id
- * {@code <modid>} is loaded. Core mixins (everything else) always apply.
- *
- * Compat mixins must also be listed in lickity-core.mixins.json for Mixin to consider them.
+ * <p>Core and vanilla mixins always apply. Mixins under {@code com.lickity.core.compat} are
+ * decided by {@link CompatRegistry}, which checks the mod ID, version range, and config toggle.
  */
 public final class LickityMixinPlugin implements IMixinConfigPlugin {
-    private static final String COMPAT_PREFIX = "com.lickity.core.compat.";
-
     @Override
     public void onLoad(String mixinPackage) {
     }
@@ -29,16 +25,10 @@ public final class LickityMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!mixinClassName.startsWith(COMPAT_PREFIX)) {
+        if (!mixinClassName.startsWith(CompatRegistry.PACKAGE_PREFIX)) {
             return true;
         }
-        String rest = mixinClassName.substring(COMPAT_PREFIX.length());
-        int dot = rest.indexOf('.');
-        if (dot <= 0) {
-            return false;
-        }
-        String requiredModId = rest.substring(0, dot);
-        return FabricLoader.getInstance().isModLoaded(requiredModId);
+        return CompatRegistry.shouldApply(mixinClassName);
     }
 
     @Override

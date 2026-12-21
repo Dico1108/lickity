@@ -11,6 +11,7 @@ import net.minecraft.text.Text;
 public final class LickityConfigScreen extends Screen {
     private static final int[] PARTICLE_LIMITS = {0, 1000, 2000, 4000, 8000};
     private static final int[] BE_DISTANCES = {0, 48, 64, 96, 128};
+    private static final int[] RAIN_INTERVALS = {1, 2, 4, 8};
 
     private final Screen parent;
 
@@ -51,8 +52,20 @@ public final class LickityConfigScreen extends Screen {
                 .dimensions(x, y + gap * 5, w, h)
                 .build());
 
+        addDrawableChild(ButtonWidget.builder(
+                        Text.literal("Rain splash interval: " + config.rainSplashInterval),
+                        button -> {
+                            config.rainSplashInterval = next(RAIN_INTERVALS, config.rainSplashInterval);
+                            button.setMessage(Text.literal("Rain splash interval: " + config.rainSplashInterval));
+                        })
+                .dimensions(x, y + gap * 6, w, h)
+                .build());
+
+        addDrawableChild(toggle(x, y + gap * 7, "Compat patches", () -> config.compatPatchesEnabled,
+                v -> config.compatPatchesEnabled = v));
+
         addDrawableChild(ButtonWidget.builder(Text.literal("Done"), button -> close())
-                .dimensions(x, y + gap * 6 + 8, w, h)
+                .dimensions(x, y + gap * 8 + 8, w, h)
                 .build());
     }
 
