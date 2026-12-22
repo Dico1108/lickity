@@ -34,8 +34,19 @@ jobs:
       - name: Test launcher
         working-directory: launcher
         run: ./gradlew test --no-daemon
+      - name: Check Azure client ID is set
+        shell: bash
+        env:
+          LICKITY_AZURE_CLIENT_ID: ${{ vars.LICKITY_AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$LICKITY_AZURE_CLIENT_ID" ]; then
+            echo "::error::The repository variable LICKITY_AZURE_CLIENT_ID is not set. Without it the installers cannot sign in."
+            exit 1
+          fi
       - name: Build installer
         working-directory: launcher
+        env:
+          LICKITY_AZURE_CLIENT_ID: ${{ vars.LICKITY_AZURE_CLIENT_ID }}
         run: ./gradlew ${{ matrix.installer }} --no-daemon
       - name: Write SHA-256 checksums
         shell: bash

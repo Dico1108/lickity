@@ -37,6 +37,14 @@ class LaunchGuardTests {
     }
 
     @Test
+    fun buildTimeIdIsUsedWhenTheEnvironmentIsBlankAndBeforeTheFile() {
+        val file = propertiesFile("azure.clientId=from-file\n")
+        assertEquals("from-build", AzureConfig.clientIdFrom(null, devRun = false, localProperties = file, built = " from-build "))
+        assertEquals("from-env", AzureConfig.clientIdFrom("from-env", devRun = false, localProperties = file, built = "from-build"))
+        assertNull(AzureConfig.clientIdFrom(null, devRun = false, localProperties = file, built = "  "))
+    }
+
+    @Test
     fun blankEnvironmentValueFallsBackToTheFileOnlyInDevRuns() {
         val file = propertiesFile("azure.clientId=from-file\n")
         assertEquals("from-file", AzureConfig.clientIdFrom("   ", devRun = true, localProperties = file))
