@@ -45,7 +45,9 @@ public final class HudOverlay {
                 }
             }
         }
-        if (config.hudCoords) {
+        // The client's own reduced-debug check: true when the server asks for reduced debug info or the local
+        // Reduced Debug Info option is on. Servers use that request to hide coordinates from players.
+        if (config.hudCoords && !client.hasReducedDebugInfo()) {
             BlockPos pos = client.player.getBlockPos();
             lines.add("XYZ " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
         }

@@ -34,11 +34,19 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "Lickity"
+            description = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
+            vendor = "Lickity contributors"
             // macOS DMG packaging requires MAJOR > 0, so installers ship as 1.0.0 even while
             // the project is 0.x. Keep this in step with the first public release.
             packageVersion = "1.0.0"
         }
     }
+}
+
+// Development runs (gradlew run) may read launcher/local.properties for the Azure client ID.
+// Installed builds never set this property, so they read only the environment variable.
+tasks.withType(org.gradle.api.tasks.JavaExec::class.java).matching { it.name == "run" }.configureEach {
+    systemProperty("lickity.dev", "true")
 }
 
 tasks.test {

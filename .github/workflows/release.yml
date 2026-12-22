@@ -37,11 +37,35 @@ jobs:
       - name: Build installer
         working-directory: launcher
         run: ./gradlew ${{ matrix.installer }} --no-daemon
+      - name: Write SHA-256 checksums
+        shell: bash
+        run: |
+          shopt -s nullglob
+          out="SHA256SUMS-${{ matrix.os }}.txt"
+          : > "$out"
+          for f in launcher/build/compose/binaries/main/*/*.msi \
+                   launcher/build/compose/binaries/main/*/*.dmg \
+                   launcher/build/compose/binaries/main/*/*.deb \
+                   core-mod/build/libs/lickity-core-*.jar; do
+            hash=$(sha256sum "$f" 2>/dev/null | cut -d ' ' -f 1)
+            if [ -z "$hash" ]; then hash=$(shasum -a 256 "$f" | cut -d ' ' -f 1); fi
+            printf '%s  %s\n' "$hash" "$(basename "$f")" >> "$out"
+          done
+          cat "$out"
       - name: Attach artifacts
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
+            Lickity does not include Minecraft, Mojang code, or any third-party mod jar. The launcher
+            downloads Minecraft and the pack's mods when you install, and checks each file's hash.
+
+            Check your download against the SHA256SUMS-*.txt files attached to this release.
+            Third-party software and licenses: see THIRD_PARTY.md in the repository.
           files: |
             launcher/build/compose/binaries/main/**/*.msi
             launcher/build/compose/binaries/main/**/*.dmg
             launcher/build/compose/binaries/main/**/*.deb
             core-mod/build/libs/lickity-core-*.jar
+            SHA256SUMS-*.txt

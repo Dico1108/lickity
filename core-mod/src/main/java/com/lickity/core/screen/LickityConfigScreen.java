@@ -77,8 +77,17 @@ public final class LickityConfigScreen extends Screen {
 
     @Override
     public void close() {
-        LickityConfig.save();
         MinecraftClient.getInstance().setScreen(parent);
+    }
+
+    // MinecraftClient.setScreen calls removed() on the screen it replaces, so this saves when the screen is left
+    // with Done or Escape. Closing the game window also saves: when the game exits, MinecraftClient.stop() calls
+    // removed() on the screen that is still open. save() writes nothing while saving is blocked (LickityConfig logs
+    // why), and a failed write is logged, so in those cases the changes are not kept. A forced end of the process
+    // skips removed(), so the changes made on this screen are lost too.
+    @Override
+    public void removed() {
+        LickityConfig.save();
     }
 
     private ButtonWidget toggle(int x, int y, String label, java.util.function.BooleanSupplier getter,

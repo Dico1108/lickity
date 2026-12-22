@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -18,11 +19,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,22 +32,41 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import dev.lickity.launcher.auth.MicrosoftAuth
+import dev.lickity.launcher.config.AppPaths
 import dev.lickity.launcher.config.AzureConfig
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.config.SettingsStore
+import dev.lickity.launcher.diagnostics.Diagnostics
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.launch.GameLauncher
+import dev.lickity.launcher.launch.LaunchClaim
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.runtime.JavaRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
+import java.io.IOException
+import java.nio.file.Files
 import java.net.URI
+import java.net.http.HttpTimeoutException
+import java.util.concurrent.ConcurrentLinkedQueue
+
+private const val DISCLAIMER = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
+
+/** Lines kept on screen, and how often queued lines are shown. */
+private const val LOG_LINES = 300
+private const val LOG_REFRESH_MS = 250L
+
+/** Shown when another window holds the claim on the game folder, or when that window's game is still closing. */
+private const val OTHER_WINDOW_MESSAGE =
+    "Another Lickity window is busy with this game folder, or Minecraft is still closing. Wait a moment, then try again."
 
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
 class LauncherModel(private val scope: CoroutineScope) {
@@ -55,6 +75,10 @@ class LauncherModel(private val scope: CoroutineScope) {
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _gameRunning = MutableStateFlow(false)
+    /** True while a Minecraft process started by this launcher is still running. Play and mod changes wait for it. */
+    val gameRunning: StateFlow<Boolean> = _gameRunning.asStateFlow()
 
     private val _session = MutableStateFlow<MicrosoftAuth.Session?>(null)
     val session: StateFlow<MicrosoftAuth.Session?> = _session.asStateFlow()
@@ -69,12 +93,54 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log.asStateFlow()
 
-    private val _settings = MutableStateFlow(SettingsStore.load())
+    private val loadedSettings = SettingsStore.loadWithNotice()
+    private val _settings = MutableStateFlow(loadedSettings.settings)
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
 
-    private val _settingsNotice = MutableStateFlow<String?>(null)
+    private val _settingsNotice = MutableStateFlow(loadedSettings.notice)
     /** Shown next to Save on the Settings page. Cleared when a setting changes. */
     val settingsNotice: StateFlow<String?> = _settingsNotice.asStateFlow()
+
+    /** Lines from the launcher and the game, waiting to be shown. Shown in batches so the window stays responsive. */
+    private val pendingLines = ConcurrentLinkedQueue<String>()
+
+    init {
+        scope.launch {
+            while (isActive) {
+                delay(LOG_REFRESH_MS)
+                flushLog()
+            }
+        }
+        // Crash reports from earlier sessions can hold an access token. Clean them once, off the UI thread.
+        scope.launch(Dispatchers.IO) { redactCrashReportsIfIdle() }
+    }
+
+    /**
+     * Cleans the crash reports in the game folder. It runs only while this window can take the folder's claim and no game
+     * is running there. A game that a closed window left running holds no claim, so its lock is checked as well. A game
+     * that is starting or running is never rewritten underneath.
+     */
+    private fun redactCrashReportsIfIdle() {
+        if (!Files.isDirectory(AppPaths.gameDir)) return
+        val claim = runCatching { LaunchClaim.tryAcquire(AppPaths.gameDir) }.getOrNull() ?: return
+        try {
+            if (GameLauncher.isGameRunning(AppPaths.gameDir)) return
+            GameLauncher.redactCrashReports(AppPaths.gameDir)
+        } finally {
+            claim.release()
+        }
+    }
+
+    /**
+     * What the window shows when another window holds the game folder's claim. If that window is running Minecraft, the
+     * player must close the game there. Otherwise the other window is installing, so waiting is the right advice.
+     */
+    private fun busyMessage(): String =
+        if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+            "Minecraft is running from another Lickity window. Close it there, then try again."
+        } else {
+            OTHER_WINDOW_MESSAGE
+        }
 
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         _settings.update(transform)
@@ -83,12 +149,15 @@ class LauncherModel(private val scope: CoroutineScope) {
 
     fun saveSettings() {
         try {
-            SettingsStore.save(_settings.value)
-            _settingsNotice.value = "Saved."
-            status("Settings saved to ${dev.lickity.launcher.config.AppPaths.settingsFile}")
+            val checked = _settings.value.checked()
+            SettingsStore.save(checked.settings)
+            _settings.value = checked.settings
+            _settingsNotice.value = (listOf("Saved.") + checked.notes).joinToString(" ")
+            status("Settings saved to ${AppPaths.settingsFile}")
         } catch (e: Exception) {
-            _settingsNotice.value = "Not saved: ${e.message ?: e::class.simpleName}"
-            status("Could not save settings: ${e.message ?: e::class.simpleName}")
+            Diagnostics.record("save settings", e)
+            _settingsNotice.value = "Not saved. Check disk space and folder permissions."
+            status("Could not save settings.")
         }
     }
 
@@ -98,14 +167,23 @@ class LauncherModel(private val scope: CoroutineScope) {
     }
 
     private fun appendLog(line: String) {
-        _log.update { (it + line).takeLast(300) }
+        pendingLines.add(line)
+    }
+
+    private fun flushLog() {
+        val batch = ArrayList<String>()
+        while (true) {
+            batch.add(pendingLines.poll() ?: break)
+        }
+        if (batch.isNotEmpty()) _log.update { (it + batch).takeLast(LOG_LINES) }
     }
 
     fun signIn() {
         if (_busy.value) return
         val clientId = AzureConfig.clientId()
         if (clientId == null) {
-            status("Sign-in is not configured. Set LICKITY_AZURE_CLIENT_ID (see docs/AUTH.md).")
+            // Player-facing text: setup details live in docs/AUTH.md, not in the app.
+            status("Sign-in isn't available in this build yet.")
             return
         }
         _busy.value = true
@@ -114,8 +192,8 @@ class LauncherModel(private val scope: CoroutineScope) {
                 status("Requesting a sign-in code from Microsoft...")
                 val code = MicrosoftAuth.startDeviceFlow(clientId)
                 _deviceInstructions.value = "Enter ${code.user_code} at ${code.verification_uri}"
-                runCatching {
-                    if (Desktop.isDesktopSupported()) Desktop.getDesktop().browse(URI(code.verification_uri))
+                if (isMicrosoftLink(code.verification_uri) && Desktop.isDesktopSupported()) {
+                    runCatching { Desktop.getDesktop().browse(URI(code.verification_uri)) }
                 }
                 status("Waiting for you to approve in the browser...")
                 val msaToken = MicrosoftAuth.pollForMicrosoftToken(clientId, code)
@@ -126,29 +204,63 @@ class LauncherModel(private val scope: CoroutineScope) {
                 status("Signed in as ${session.username}.")
             } catch (e: Exception) {
                 _deviceInstructions.value = null
-                status("Sign-in failed: ${e.message ?: e::class.simpleName}")
+                Diagnostics.record("sign in", e)
+                status("Sign-in failed: ${friendly(e)}")
             } finally {
                 _busy.value = false
             }
         }
     }
 
+    /** Only Microsoft's own pages are opened from the device-code response. */
+    private fun isMicrosoftLink(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host ?: return false
+        return uri.scheme == "https" && (host == "microsoft.com" || host.endsWith(".microsoft.com"))
+    }
+
     /** Installs the performance mods. A separate step from Play, because it makes the game a modded version. */
     fun installMods() {
         if (_busy.value) return
+        if (_gameRunning.value) {
+            status("Close Minecraft before changing mods.")
+            return
+        }
         _busy.value = true
         scope.launch(Dispatchers.IO) {
+            var claim: LaunchClaim? = null
             try {
+                // The claim keeps another window from changing the mods, or starting Minecraft, at the same time.
+                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                if (acquired == null) {
+                    status(busyMessage())
+                    return@launch
+                }
+                claim = acquired
+                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                    status("Close Minecraft before changing mods.")
+                    return@launch
+                }
                 val pack = PackManifest.load()
                 GameInstaller(pack, ::status).installMods(_settings.value)
                 _modsInstalled.value = true
                 status("Mods installed.")
             } catch (e: Exception) {
-                status("Could not install mods: ${e.message ?: e::class.simpleName}")
+                Diagnostics.record("install mods", e)
+                status("Could not install mods: ${friendly(e)}")
             } finally {
+                claim?.release()
                 _busy.value = false
             }
         }
+    }
+
+    /** Forgets the signed-in account. The next sign-in starts from the Microsoft prompt again. */
+    fun signOut() {
+        if (_busy.value) return
+        _session.value = null
+        _deviceInstructions.value = null
+        status("Signed out.")
     }
 
     fun play() {
@@ -160,23 +272,58 @@ class LauncherModel(private val scope: CoroutineScope) {
             status("Install the mods first.")
             return
         }
-        if (_busy.value) return
+        if (_busy.value || _gameRunning.value) return
         _busy.value = true
         scope.launch(Dispatchers.IO) {
+            var claim: LaunchClaim? = null
+            // Set once the game has taken the claim. Until then this window releases it on the way out.
+            var handedToGame = false
             try {
+                // Taken before anything else, so two windows can never prepare or start Minecraft in one folder at once.
+                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                if (acquired == null) {
+                    status(busyMessage())
+                    return@launch
+                }
+                claim = acquired
+                // This launcher only knows the games it started, so a game from another launcher window is checked for here.
+                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                    status("Minecraft is already running, or its lock file cannot be read. Close Minecraft before starting another copy.")
+                    return@launch
+                }
                 val pack = PackManifest.load()
                 val javaExe = JavaRuntime.ensureInstalled(::status)
+                // Checks everything again. After the first run this is quick, and any damaged or missing file is repaired.
                 val game = GameInstaller(pack, ::status).install(_settings.value)
+                val left = _settings.value.removedJvmOptions()
+                if (left.isNotEmpty()) appendLog("Left out of the JVM options: ${left.joinToString(" ")}")
                 val command = GameLauncher.buildCommand(javaExe, game, _settings.value, session)
                 status("Starting Minecraft...")
-                GameLauncher.start(command, game.gameDir, ::appendLog)
-                status("Minecraft is running. Logs are in ${dev.lickity.launcher.config.AppPaths.logsDir}")
+                val process = GameLauncher.start(command, game.gameDir, acquired, ::appendLog)
+                handedToGame = true
+                _gameRunning.value = true
+                status("Minecraft is running. Logs are in ${AppPaths.logsDir}")
+                // Attached last. If the game has already exited, this runs at once, and its "closed" message must be the one shown.
+                process.onExit().thenRun {
+                    _gameRunning.value = false
+                    status("Minecraft closed. Logs are in ${AppPaths.logsDir}")
+                }
             } catch (e: Exception) {
-                status("Could not start: ${e.message ?: e::class.simpleName}")
+                Diagnostics.record("play", e)
+                status("Could not start: ${friendly(e)}")
             } finally {
+                if (!handedToGame) claim?.release()
                 _busy.value = false
             }
         }
+    }
+
+    /** Short text for the window. The full error goes to launcher.log (see Diagnostics). */
+    private fun friendly(error: Throwable): String = when (error) {
+        is MicrosoftAuth.AuthException -> error.message ?: "Sign-in failed."
+        is HttpTimeoutException -> "The connection timed out. Check your internet connection and try again."
+        is IOException -> "A network or file error happened. Check your connection and disk space, then try again."
+        else -> "Something unexpected went wrong. Details are in launcher.log in the logs folder."
     }
 }
 
@@ -196,6 +343,7 @@ fun LauncherScreen() {
 
     val status by model.status.collectAsState()
     val busy by model.busy.collectAsState()
+    val gameRunning by model.gameRunning.collectAsState()
     val session by model.session.collectAsState()
     val modsInstalled by model.modsInstalled.collectAsState()
     val instructions by model.deviceInstructions.collectAsState()
@@ -206,6 +354,8 @@ fun LauncherScreen() {
     Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Lickity", fontSize = 28.sp)
+            Spacer(Modifier.width(12.dp))
+            Text(DISCLAIMER, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = { showSettings = !showSettings }) {
                 Text(if (showSettings) "Back" else "Settings")
@@ -224,12 +374,18 @@ fun LauncherScreen() {
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (session == null) {
-                    Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) { Text("Sign in with Microsoft") }
+                    Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) {
+                        Text("Sign in with Microsoft")
+                    }
                 } else {
-                    OutlinedButton(onClick = { model.installMods() }, enabled = !busy) {
+                    OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
                         Text(if (modsInstalled) "Reinstall mods" else "Install mods")
                     }
-                    Button(onClick = { model.play() }, enabled = !busy && modsInstalled) { Text("Play") }
+                    Button(
+                        onClick = { model.play() },
+                        enabled = !busy && !gameRunning && modsInstalled,
+                    ) { Text("Play") }
+                    OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out") }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -249,12 +405,16 @@ private fun SettingsPanel(model: LauncherModel) {
         Slider(
             value = settings.maxMemoryMb.toFloat(),
             onValueChange = { v -> model.updateSettings { it.copy(maxMemoryMb = v.toInt()) } },
-            valueRange = 2048f..16384f,
+            valueRange = LauncherSettings.MIN_MEMORY_MB.toFloat()..LauncherSettings.MAX_MEMORY_MB.toFloat(),
             steps = 27,
         )
         OutlinedTextField(
-            value = settings.jvmArgs,
-            onValueChange = { v -> model.updateSettings { it.copy(jvmArgs = v) } },
+            value = settings.jvmArgs ?: LauncherSettings.DEFAULT_JVM_ARGS,
+            onValueChange = { v ->
+                // Typing the defaults back stores "no override", so future default improvements still apply.
+                val override = v.takeIf { text -> text != LauncherSettings.DEFAULT_JVM_ARGS }
+                model.updateSettings { it.copy(jvmArgs = override) }
+            },
             label = { Text("Extra JVM arguments") },
             modifier = Modifier.fillMaxWidth(),
         )

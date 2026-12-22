@@ -3,10 +3,16 @@
   "id": "lickity-core",
   "version": "${version}",
   "name": "Lickity Core",
-  "description": "Performance-focused companion mod for the Lickity client: HUD, config screen, and small performance toggles.",
+  "description": "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. Performance-focused companion mod for the Lickity client: HUD, config screen, and small performance toggles.",
   "authors": [
     "Lickity contributors"
   ],
+  "contact": {
+    "homepage": "https://github.com/Dico1108/lickity",
+    "sources": "https://github.com/Dico1108/lickity",
+    "issues": "https://github.com/Dico1108/lickity/issues",
+    "email": "dico1108@colorado.edu"
+  },
   "license": "GPL-3.0-only",
   "environment": "client",
   "entrypoints": {

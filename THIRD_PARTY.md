@@ -2,8 +2,8 @@
 
 Lickity does **not** bundle any third-party mod jars, Minecraft assets, or Mojang code.
 Every mod listed in `pack/mods/` is referenced by its Modrinth project ID, version ID,
-and SHA-512 hash. Packwiz downloads the file on the user's machine at install time and
-verifies the hash.
+and SHA-512 hash. Packwiz, or the Lickity launcher, downloads the file on the user's machine at
+install time and verifies the hash.
 
 Licenses below are as reported by Modrinth for each project. Re-check each project page
 before a release.
@@ -77,26 +77,32 @@ https://github.com/tr7zw/EntityCulling/blob/master/LICENSE-EntityCulling. Its ke
 
 None of the candidate mods are currently excluded.
 
-## Launcher dependencies (libraries, not bundled)
+## Launcher dependencies
 
-The launcher uses these libraries. Gradle downloads them at build time. They are not copied into
-this repository.
+The launcher uses these libraries. Gradle downloads them at build time, and they are not copied
+into this repository. The installers built from this repository (MSI, DMG, DEB) do include them,
+together with a Java runtime that Compose for Desktop packages. The runtime carries its own legal
+notices. Most of the library jars do not contain their license texts, so the installers do not yet
+carry every license text these libraries require. Adding them is open work.
 
 | Library | License |
 |---------|---------|
 | Kotlin (kotlin-stdlib, Gradle plugin) | Apache-2.0 |
 | Compose Multiplatform (desktop, material3) | Apache-2.0 |
+| Skiko (Skia bindings used by Compose for Desktop) | Apache-2.0 |
+| Skia (rendering library inside Skiko) | BSD-3-Clause |
 | kotlinx-serialization-json | Apache-2.0 |
 | kotlinx-coroutines-core | Apache-2.0 |
 | Gradle wrapper (`gradle-wrapper.jar`) | Apache-2.0 |
+| Java runtime packaged into the installers (Temurin 21 modules) | GPL-2.0 with Classpath Exception |
 
 ## Runtime downloads (fetched by the launcher, never committed)
 
 | Software | Source | License |
 |----------|--------|---------|
-| Temurin JDK 21 | Adoptium API (SHA-256 verified) | GPL-2.0 with Classpath Exception |
-| Minecraft client, libraries, assets | Mojang (SHA-1 verified) | Mojang EULA; not redistributed by Lickity |
-| Fabric Loader 0.20.1 and its libraries | Fabric meta and Maven (SHA verified) | Apache-2.0 |
+| Temurin JDK 21 | Adoptium API. The archive is checked against the SHA-256 that the same API publishes. That catches corruption but not a compromised API. | GPL-2.0 with Classpath Exception |
+| Minecraft client, libraries, assets | Mojang. Each file is checked against the SHA-1 in Mojang's version metadata. | Mojang EULA; not redistributed by Lickity |
+| Fabric Loader 0.20.1 and its libraries | Fabric meta and Maven. Each file is checked against the hash in the Fabric profile, or against a pinned SHA-256 where the profile has none. | Apache-2.0 |
 
 Minecraft itself is Mojang's property. Lickity never ships it, and users need their own
 Minecraft Java Edition license.
