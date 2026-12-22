@@ -468,6 +468,13 @@ class GameInstaller(
 
         fun isSafeJarName(name: String): Boolean = SAFE_JAR_NAME.matches(name)
 
+        /** The pack mod file names the launcher installed for [gameDir]. Empty before the first mod install. */
+        fun managedNames(gameDir: Path): Set<String> {
+            val list = gameDir.resolve("mods").resolve(MANAGED_LIST)
+            if (!isRegularFileChecked(list)) return emptySet()
+            return Files.readAllLines(list).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+
         /**
          * True if [folder] holds the completion marker for [key], which is written last when extraction finishes. A marker
          * that cannot be read, or whose bytes are not text, counts as missing, so the folder is extracted again.
