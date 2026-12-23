@@ -1,6 +1,7 @@
 package dev.lickity.launcher
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,12 +14,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +48,7 @@ import dev.lickity.launcher.diagnostics.Diagnostics
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.launch.GameLauncher
 import dev.lickity.launcher.launch.LaunchClaim
+import dev.lickity.launcher.mods.LocalMods
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.runtime.JavaRuntime
 import kotlinx.coroutines.CoroutineScope
@@ -52,8 +61,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.net.URI
 import java.net.http.HttpTimeoutException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -86,6 +99,10 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _modsInstalled = MutableStateFlow(GameInstaller.modsPresent())
     /** True once the user has installed the mods for this instance. */
     val modsInstalled: StateFlow<Boolean> = _modsInstalled.asStateFlow()
+
+    private val _localMods = MutableStateFlow<List<LocalMods.Entry>>(emptyList())
+    /** The mods in the game folder, pack and local, for the Mods tab. Reload with [refreshLocalMods]. */
+    val localMods: StateFlow<List<LocalMods.Entry>> = _localMods.asStateFlow()
 
     private val _deviceInstructions = MutableStateFlow<String?>(null)
     val deviceInstructions: StateFlow<String?> = _deviceInstructions.asStateFlow()
@@ -263,6 +280,56 @@ class LauncherModel(private val scope: CoroutineScope) {
         status("Signed out.")
     }
 
+    /** Reloads the list of mods in the game folder for the Mods tab. */
+    fun refreshLocalMods() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val modsDir = AppPaths.gameDir.resolve("mods")
+                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(AppPaths.gameDir))
+            } catch (e: Exception) {
+                Diagnostics.record("list mods", e)
+                status("Could not read the mods folder: ${friendly(e)}")
+            }
+        }
+    }
+
+    /** Adds, turns on or off, or removes a local mod. Runs under the game folder's claim, like installing mods. */
+    fun changeLocalMods(action: (Path, Set<String>) -> LocalMods.Result) {
+        if (_busy.value) return
+        if (_gameRunning.value) {
+            status("Close Minecraft before changing mods.")
+            return
+        }
+        _busy.value = true
+        scope.launch(Dispatchers.IO) {
+            var claim: LaunchClaim? = null
+            try {
+                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                if (acquired == null) {
+                    status(busyMessage())
+                    return@launch
+                }
+                claim = acquired
+                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                    status("Close Minecraft before changing mods.")
+                    return@launch
+                }
+                val modsDir = AppPaths.gameDir.resolve("mods")
+                when (val result = action(modsDir, GameInstaller.managedNames(AppPaths.gameDir))) {
+                    is LocalMods.Result.Done -> status(result.message)
+                    is LocalMods.Result.Refused -> status(result.reason)
+                }
+                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(AppPaths.gameDir))
+            } catch (e: Exception) {
+                Diagnostics.record("change mods", e)
+                status("Could not change mods: ${friendly(e)}")
+            } finally {
+                claim?.release()
+                _busy.value = false
+            }
+        }
+    }
+
     fun play() {
         val session = _session.value ?: run {
             status("Sign in first.")
@@ -329,17 +396,27 @@ class LauncherModel(private val scope: CoroutineScope) {
 
 fun main() = application {
     Window(onCloseRequest = ::exitApplication, title = "Lickity Launcher") {
-        MaterialTheme {
-            LauncherScreen()
-        }
+        LauncherRoot()
     }
 }
 
+/** Holds the light or dark choice and applies it to the whole window. Starts in light mode. */
 @Composable
-fun LauncherScreen() {
+fun LauncherRoot() {
+    var dark by remember { mutableStateOf(false) }
+    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        LauncherScreen(dark = dark, onToggleDark = { dark = !dark })
+    }
+}
+
+/** The screens of the launcher window, shown as tabs. */
+private enum class Page { Play, Mods, Settings }
+
+@Composable
+fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val model = remember { LauncherModel(scope) }
-    var showSettings by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(Page.Play) }
 
     val status by model.status.collectAsState()
     val busy by model.busy.collectAsState()
@@ -348,52 +425,142 @@ fun LauncherScreen() {
     val modsInstalled by model.modsInstalled.collectAsState()
     val instructions by model.deviceInstructions.collectAsState()
     val log by model.log.collectAsState()
-    // Read once: the client ID comes from the environment or local.properties at launch.
+    val localMods by model.localMods.collectAsState()
+    // Read once: the client ID comes from the environment, the built-in value, or local.properties at launch.
     val signInConfigured = remember { AzureConfig.clientId() != null }
 
-    Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+    LaunchedEffect(page) {
+        if (page == Page.Mods) model.refreshLocalMods()
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Lickity", fontSize = 28.sp)
-            Spacer(Modifier.width(12.dp))
-            Text(DISCLAIMER, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = { showSettings = !showSettings }) {
-                Text(if (showSettings) "Back" else "Settings")
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Lickity", fontSize = 32.sp)
+                Text(DISCLAIMER, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onClick = onToggleDark) { Text(if (dark) "Light mode" else "Dark mode") }
+        }
+        TabRow(selectedTabIndex = page.ordinal) {
+            Page.entries.forEach { p ->
+                Tab(selected = page == p, onClick = { page = p }, text = { Text(p.name) })
             }
         }
-        Spacer(Modifier.height(12.dp))
 
-        if (showSettings) {
-            SettingsPanel(model)
-        } else {
-            Text(status)
-            instructions?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, fontSize = 18.sp)
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (session == null) {
-                    Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) {
-                        Text("Sign in with Microsoft")
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (page) {
+                Page.Play -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        tonalElevation = 2.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(status, fontSize = 16.sp)
+                            instructions?.let { Text(it, fontSize = 18.sp) }
+                            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                     }
-                } else {
-                    OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
-                        Text(if (modsInstalled) "Reinstall mods" else "Install mods")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (session == null) {
+                            Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) {
+                                Text("Sign in with Microsoft")
+                            }
+                        } else {
+                            OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
+                                Text(if (modsInstalled) "Reinstall pack mods" else "Install pack mods")
+                            }
+                            Button(
+                                onClick = { model.play() },
+                                enabled = !busy && !gameRunning && modsInstalled,
+                            ) { Text("Play") }
+                            OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out") }
+                        }
                     }
-                    Button(
-                        onClick = { model.play() },
-                        enabled = !busy && !gameRunning && modsInstalled,
-                    ) { Text("Play") }
-                    OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out") }
+                    Text("Activity", fontSize = 14.sp)
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        items(log) { line -> Text(line, fontSize = 12.sp) }
+                    }
                 }
-            }
-            Spacer(Modifier.height(16.dp))
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                items(log) { line -> Text(line, fontSize = 12.sp) }
+                Page.Mods -> ModsPage(model, localMods, busy, gameRunning)
+                Page.Settings -> SettingsPanel(model)
             }
         }
     }
+}
+
+@Composable
+private fun ModsPage(model: LauncherModel, mods: List<LocalMods.Entry>, busy: Boolean, gameRunning: Boolean) {
+    val canChange = !busy && !gameRunning
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Mods in your game folder", fontSize = 20.sp)
+        Text(
+            "Mods you add run with the same access as Minecraft. Only add mods you trust, from their official source.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = {
+                    chooseJar()?.let { jar -> model.changeLocalMods { dir, managed -> LocalMods.add(jar, dir, managed) } }
+                },
+                enabled = canChange,
+            ) { Text("Add a mod (.jar)") }
+            OutlinedButton(onClick = { model.refreshLocalMods() }, enabled = !busy) { Text("Refresh") }
+        }
+        if (mods.isEmpty()) {
+            Text("No mods yet. Install pack mods on the Play tab, or add your own jar here.", fontSize = 14.sp)
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(mods, key = { it.fileName }) { mod ->
+                ModRow(
+                    mod = mod,
+                    canChange = canChange,
+                    onToggle = { on ->
+                        model.changeLocalMods { dir, managed -> LocalMods.setEnabled(dir, mod.fileName, on, managed) }
+                    },
+                    onRemove = {
+                        model.changeLocalMods { dir, managed -> LocalMods.remove(dir, mod.fileName, managed) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModRow(mod: LocalMods.Entry, canChange: Boolean, onToggle: (Boolean) -> Unit, onRemove: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        val label = mod.fileName.removeSuffix(LocalMods.DISABLED_SUFFIX)
+        Text(if (mod.enabled) label else "$label (off)", modifier = Modifier.weight(1f))
+        if (mod.managed) {
+            Text("From the pack", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Checkbox(checked = mod.enabled, onCheckedChange = onToggle, enabled = canChange)
+            OutlinedButton(onClick = onRemove, enabled = canChange) { Text("Remove") }
+        }
+    }
+}
+
+/** Asks for a .jar with the system file dialog. Returns null if the player cancels. */
+private fun chooseJar(): Path? {
+    val dialog = FileDialog(null as Frame?, "Choose a Fabric mod", FileDialog.LOAD)
+    dialog.setFilenameFilter { _, name -> name.endsWith(".jar", ignoreCase = true) }
+    dialog.isVisible = true
+    val name = dialog.file ?: return null
+    return File(dialog.directory, name).toPath()
 }
 
 @Composable
