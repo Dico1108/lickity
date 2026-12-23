@@ -37,23 +37,27 @@ object AppPaths {
 /**
  * The Azure application (client) ID for the Microsoft device-code sign-in.
  *
- * The environment variable LICKITY_AZURE_CLIENT_ID is read in every build. Developers can also put the ID in
- * `local.properties` (key: azure.clientId). That file is read only when the lickity.dev system property is "true",
- * which `gradlew run` sets. A JVM option in the environment (JDK_JAVA_OPTIONS) can set the same property, but anyone
- * who can set environment variables can already set LICKITY_AZURE_CLIENT_ID, so the file opens no new route.
- * The ID is not a secret, but it is kept out of source control.
+ * The lookup order is: the environment variable LICKITY_AZURE_CLIENT_ID (read at runtime), then the ID compiled in
+ * from LICKITY_AZURE_CLIENT_ID at build time (release installers), then `local.properties` (key: azure.clientId).
+ * That file is read only when the lickity.dev system property is "true", which `gradlew run` sets. A JVM option in
+ * the environment (JDK_JAVA_OPTIONS) can set the same property, but anyone who can set environment variables can
+ * already set LICKITY_AZURE_CLIENT_ID, so the file opens no new route. The ID is not a secret, but it is kept out of
+ * source control.
  */
 object AzureConfig {
     fun clientId(): String? = clientIdFrom(
-        System.getenv("LICKITY_AZURE_CLIENT_ID"),
-        System.getProperty("lickity.dev") == "true",
-        File("local.properties"),
+        env = System.getenv("LICKITY_AZURE_CLIENT_ID"),
+        devRun = System.getProperty("lickity.dev") == "true",
+        localProperties = File("local.properties"),
+        built = BUILT_AZURE_CLIENT_ID,
     )
 
     /** The lookup rules behind [clientId], with every input passed in so they can be tested. */
-    internal fun clientIdFrom(env: String?, devRun: Boolean, localProperties: File): String? {
+    internal fun clientIdFrom(env: String?, devRun: Boolean, localProperties: File, built: String? = null): String? {
         val fromEnv = env?.trim()?.takeIf { it.isNotEmpty() }
         if (fromEnv != null) return fromEnv
+        val fromBuild = built?.trim()?.takeIf { it.isNotEmpty() }
+        if (fromBuild != null) return fromBuild
         if (!devRun) return null
         if (!localProperties.isFile) return null
         val props = Properties()
