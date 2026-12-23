@@ -96,6 +96,14 @@ class LaunchGuardTests {
     }
 
     @Test
+    fun aCrashReportTooLargeToCleanIsDeleted() {
+        val report = tempDir().resolve("hs_err_pid123.log")
+        java.io.RandomAccessFile(report.toFile(), "rw").use { it.setLength(65L * 1024 * 1024) }
+        GameLauncher.redactCrashReports(report.parent)
+        assertFalse(Files.exists(report))
+    }
+
+    @Test
     fun crashReportIsRedactedAndOtherFilesAreLeftAlone() {
         val dir = tempDir()
         val line = "java_command: net.fabricmc.Main --accessToken SECRET123 --uuid x\n"

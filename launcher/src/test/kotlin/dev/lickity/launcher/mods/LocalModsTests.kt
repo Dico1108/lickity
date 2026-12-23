@@ -50,6 +50,24 @@ class LocalModsTests {
     }
 
     @Test
+    fun namesWithSpacesAndBracketsAreAccepted() {
+        val work = createTempDirectory("local-mods")
+        val name = "[1.21.1] Someone's Mod (x)+1.jar"
+        assertIs<LocalMods.Result.Done>(LocalMods.add(fabricJar(work, name), work.resolve("mods"), emptySet(), ModLoader.FABRIC))
+        assertTrue(Files.exists(work.resolve("mods").resolve(name)))
+    }
+
+    @Test
+    fun anArchiveEntryWithAPathInItsNameIsRefused() {
+        val work = createTempDirectory("local-mods")
+        val outside = work.resolve("outside.jar").also { it.writeText("keep") }
+        val archive = zipOf(work, "mods.zip", mapOf("..\\outside.jar" to ByteArray(3), "$outside" to ByteArray(3)))
+        assertIs<LocalMods.Result.Refused>(LocalMods.addFile(archive, work.resolve("mods"), emptySet(), ModLoader.FABRIC))
+        assertEquals("keep", Files.readString(outside))
+        assertTrue(LocalMods.list(work.resolve("mods"), emptySet()).isEmpty())
+    }
+
+    @Test
     fun aJarWithoutFabricModJsonIsRefused() {
         val work = createTempDirectory("local-mods")
         val reason = refusedReason(LocalMods.add(plainJar(work, "plain.jar"), work.resolve("mods"), emptySet(), ModLoader.FABRIC))

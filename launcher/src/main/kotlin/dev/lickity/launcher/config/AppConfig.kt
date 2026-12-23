@@ -30,6 +30,9 @@ object AppPaths {
     /** Shared Mojang content: client jar, libraries, assets, natives. */
     val minecraftDir: Path = dataDir.resolve("minecraft")
     private val instancesDir: Path = dataDir.resolve("instances")
+
+    /** The imported modpacks, each in its own game folder. */
+    val modpacksDir: Path = instancesDir.resolve("modpacks")
     val runtimeDir: Path = dataDir.resolve("runtime")
     val settingsFile: Path = dataDir.resolve("settings.json")
     val logsDir: Path = dataDir.resolve("logs")
@@ -97,6 +100,8 @@ data class LauncherSettings(
     val enableEntityCulling: Boolean = false,
     /** The mod loader that Play starts. */
     val loader: ModLoader = ModLoader.FABRIC,
+    /** The imported modpack that Play starts instead of Lickity's own pack, by its folder name. Null for Lickity's pack. */
+    val modpack: String? = null,
 ) {
     /**
      * The JVM options passed to the game, without any that the launcher must control itself. If nothing is left, for
@@ -364,13 +369,13 @@ object SettingsStore {
     }
 
     /**
-     * Saves only the mod loader and keeps every other saved setting. Throws an IOException if the file cannot be read,
+     * Saves only what Play starts, the mod loader and the imported [modpack], and keeps every other saved setting. Throws an IOException if the file cannot be read,
      * because writing it then would replace the player's settings with defaults.
      */
-    fun saveLoader(loader: ModLoader, file: Path = AppPaths.settingsFile) {
+    fun saveLoader(loader: ModLoader, file: Path = AppPaths.settingsFile, modpack: String? = null) {
         val saved = loadWithNotice(file)
         if (saved.unreadable) throw IOException("The settings file could not be read, so it was not changed")
-        save(saved.settings.copy(loader = loader), file)
+        save(saved.settings.copy(loader = loader, modpack = modpack), file)
     }
 
     /** Writes the settings atomically, so an interrupted save cannot leave an unreadable file behind. */

@@ -3,6 +3,8 @@ package dev.lickity.launcher
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,14 @@ import dev.lickity.launcher.diagnostics.Diagnostics
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.launch.GameLauncher
 import dev.lickity.launcher.launch.LaunchClaim
+import dev.lickity.launcher.modpack.CurseForgeApi
+import dev.lickity.launcher.modpack.ImportResult
+import dev.lickity.launcher.modpack.InstalledPack
+import dev.lickity.launcher.modpack.ManualFile
+import dev.lickity.launcher.modpack.ModpackImporter
+import dev.lickity.launcher.modpack.ModpackStore
+import dev.lickity.launcher.modpack.PackException
+import dev.lickity.launcher.modpack.PackSupport
 import dev.lickity.launcher.mods.LocalMods
 import dev.lickity.launcher.pack.ModLoader
 import dev.lickity.launcher.pack.PackManifest
@@ -92,6 +102,19 @@ private const val OTHER_INSTALL_MESSAGE = "Another Lickity window is installing 
 /** The file that holds the saved sign-in, in the data folder. */
 private const val SAVED_SIGN_IN_FILE = "signin.dpapi"
 
+/** The file that holds the player's CurseForge API key, in the data folder. */
+private const val CURSEFORGE_KEY_FILE = "curseforge.dpapi"
+
+/** A pack with this many mods can need more memory than the default, so the player is told. */
+private const val LARGE_PACK_MODS = 150
+private const val LARGE_PACK_MEMORY_MB = 8192
+
+/** Where the player's CurseForge API key comes from. A [SESSION] key could not be stored, so it lasts until the window closes. */
+enum class CurseForgeKey { NONE, SAVED, SESSION, ENVIRONMENT }
+
+/** An import that waits for the player to download [files] in the browser. */
+data class PendingImport(val zip: Path, val packName: String, val files: List<ManualFile>)
+
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
 class LauncherModel(private val scope: CoroutineScope) {
     private val _status = MutableStateFlow("Sign in to start.")
@@ -124,11 +147,38 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _settings = MutableStateFlow(loadedSettings.settings)
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
 
-    /** The chosen mod loader's game folder. The choice cannot change while work or a game is running. */
-    private val gameDir: Path get() = AppPaths.gameDir(_settings.value.loader)
+    private val packStore = ModpackStore(AppPaths.modpacksDir)
 
-    private val _modsInstalled = MutableStateFlow(GameInstaller.modsPresent(gameDir))
-    /** True once the user has installed the pack mods for the chosen loader. */
+    private val _modpacks = MutableStateFlow<List<InstalledPack>>(emptyList())
+    /** The CurseForge packs the player imported. */
+    val modpacks: StateFlow<List<InstalledPack>> = _modpacks.asStateFlow()
+
+    private val _modpack = MutableStateFlow(_settings.value.modpack?.let(packStore::find))
+    /** The imported pack that Play starts, or null for Lickity's own pack. */
+    val modpack: StateFlow<InstalledPack?> = _modpack.asStateFlow()
+
+    private val _pendingImport = MutableStateFlow<PendingImport?>(null)
+    val pendingImport: StateFlow<PendingImport?> = _pendingImport.asStateFlow()
+
+    private val curseForgeKeyFile = AppPaths.dataDir.resolve(CURSEFORGE_KEY_FILE)
+    private val curseForgeVault = SecretVault.forThisSystem(curseForgeKeyFile, "saved CurseForge key")
+
+    /** A key that this system cannot store. It lasts until the window closes. */
+    @Volatile
+    private var curseForgeKeyForNow: String? = null
+
+    private val _curseForgeKey = MutableStateFlow(curseForgeKeyInUse())
+    val curseForgeKey: StateFlow<CurseForgeKey> = _curseForgeKey.asStateFlow()
+
+    /** Held while the settings file and [_settings] change together. An import selects its pack from a background thread. */
+    private val settingsLock = Any()
+
+    /** The game folder of the chosen pack or mod loader. The choice cannot change while work or a game is running. */
+    private val gameDir: Path
+        get() = _modpack.value?.let { packStore.gameDir(it.id) } ?: AppPaths.gameDir(_settings.value.loader)
+
+    private val _modsInstalled = MutableStateFlow(isReady())
+    /** True once the chosen pack's mods are installed. */
     val modsInstalled: StateFlow<Boolean> = _modsInstalled.asStateFlow()
 
     private val _settingsNotice = MutableStateFlow(loadedSettings.notice)
@@ -146,7 +196,11 @@ class LauncherModel(private val scope: CoroutineScope) {
             }
         }
         // Crash reports from earlier sessions can hold an access token. Clean them once, off the UI thread.
-        scope.launch(Dispatchers.IO) { ModLoader.entries.forEach { redactCrashReportsIfIdle(AppPaths.gameDir(it)) } }
+        scope.launch(Dispatchers.IO) {
+            _modpacks.value = packStore.list()
+            val packFolders = _modpacks.value.map { packStore.gameDir(it.id) }
+            (ModLoader.entries.map(AppPaths::gameDir) + packFolders).forEach(::redactCrashReportsIfIdle)
+        }
         // Signs in again from the sign-in saved on this computer, so the player does not approve in the browser each time.
         AzureConfig.clientId()?.let { clientId ->
             if (!_busy.value) {
@@ -199,31 +253,52 @@ class LauncherModel(private val scope: CoroutineScope) {
         _settingsNotice.value = null
     }
 
-    /**
-     * Switches the mod loader. The choice is saved at once, because the rest of the window follows it. Other settings that
-     * were changed but not saved stay unsaved.
-     */
+    /** Switches to Lickity's own pack for [loader]. */
     fun selectLoader(loader: ModLoader) {
-        if (_busy.value || _gameRunning.value || loader == _settings.value.loader) return
-        _settings.update { it.copy(loader = loader) }
-        _modsInstalled.value = GameInstaller.modsPresent(gameDir)
-        // The list belongs to the other loader's folder until it is read again.
+        if (_busy.value || _gameRunning.value || (loader == _settings.value.loader && _modpack.value == null)) return
+        if (choose(loader, null)) status("${loader.displayName} is selected. It has its own mods, worlds, and options.")
+    }
+
+    /** Switches to an imported pack. The mod loader chosen for Lickity's own pack is kept for later. */
+    fun selectModpack(pack: InstalledPack) {
+        if (_busy.value || _gameRunning.value || pack.id == _modpack.value?.id) return
+        if (choose(_settings.value.loader, pack)) status("${pack.label} is selected. It has its own mods, worlds, and options.")
+    }
+
+    /**
+     * Changes what Play starts. The choice is saved at once, because the rest of the window follows it. Other settings that
+     * were changed but not saved stay unsaved. Returns false, with a message in the window, if it could not be saved.
+     */
+    private fun choose(loader: ModLoader, pack: InstalledPack?): Boolean = synchronized(settingsLock) {
+        _settings.update { it.copy(loader = loader, modpack = pack?.id) }
+        _modpack.value = pack
+        _modsInstalled.value = isReady()
+        // The list belongs to the other game folder until it is read again.
         _localMods.value = emptyList()
         try {
-            SettingsStore.saveLoader(loader)
+            SettingsStore.saveLoader(loader, modpack = pack?.id)
+            true
         } catch (e: Exception) {
             Diagnostics.record("save mod loader", e)
-            status("${loader.displayName} is selected, but the choice could not be saved for next time.")
-            return
+            status("${pack?.label ?: loader.displayName} is selected, but the choice could not be saved for next time.")
+            false
         }
-        status("${loader.displayName} is selected. It has its own mods, worlds, and options.")
     }
+
+    /** True if the chosen pack's mods are in place, so the game can start. */
+    private fun isReady(): Boolean = _modpack.value?.complete ?: GameInstaller.modsPresent(gameDir)
+
+    /** The jars in the chosen game folder that belong to its pack. */
+    private fun managedNames(): Set<String> = _modpack.value?.managedNames() ?: GameInstaller.managedNames(gameDir)
 
     fun saveSettings() {
         try {
-            val checked = _settings.value.checked()
-            SettingsStore.save(checked.settings)
-            _settings.value = checked.settings
+            val checked = synchronized(settingsLock) {
+                _settings.value.checked().also {
+                    SettingsStore.save(it.settings)
+                    _settings.value = it.settings
+                }
+            }
             _settingsNotice.value = (listOf("Saved.") + checked.notes).joinToString(" ")
             status("Settings saved to ${AppPaths.settingsFile}")
         } catch (e: Exception) {
@@ -367,7 +442,8 @@ class LauncherModel(private val scope: CoroutineScope) {
 
     /** Installs the performance mods. A separate step from Play, because it makes the game a modded version. */
     fun installMods() {
-        if (_busy.value) return
+        // An imported pack has its own mods. Lickity's are never added to it.
+        if (_busy.value || _modpack.value != null) return
         if (_gameRunning.value) {
             status("Close Minecraft before changing mods.")
             return
@@ -420,10 +496,12 @@ class LauncherModel(private val scope: CoroutineScope) {
     fun refreshLocalMods() {
         scope.launch(Dispatchers.IO) {
             try {
-                // Read once, so the folder and the pack's list always belong to the same loader.
+                // Read once, so the folder and the pack's list always belong to the same pack.
+                val pack = _modpack.value
                 val dir = gameDir
-                val modsDir = dir.resolve("mods")
-                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(dir))
+                val managed = pack?.managedNames() ?: GameInstaller.managedNames(dir)
+                val mods = LocalMods.list(dir.resolve("mods"), managed)
+                if (dir == gameDir) _localMods.value = mods
             } catch (e: Exception) {
                 Diagnostics.record("list mods", e)
                 status("Could not read the mods folder: ${friendly(e)}")
@@ -452,12 +530,13 @@ class LauncherModel(private val scope: CoroutineScope) {
                     status("Close Minecraft before changing mods.")
                     return@launch
                 }
+                _modpack.value?.let(::readAgain)
                 val modsDir = gameDir.resolve("mods")
-                when (val result = action(modsDir, GameInstaller.managedNames(gameDir))) {
+                when (val result = action(modsDir, managedNames())) {
                     is LocalMods.Result.Done -> status(result.message)
                     is LocalMods.Result.Refused -> status(result.reason)
                 }
-                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(gameDir))
+                _localMods.value = LocalMods.list(modsDir, managedNames())
             } catch (e: Exception) {
                 Diagnostics.record("change mods", e)
                 status("Could not change mods: ${friendly(e)}")
@@ -465,6 +544,200 @@ class LauncherModel(private val scope: CoroutineScope) {
                 claim?.release()
                 _busy.value = false
             }
+        }
+    }
+
+    /** Imports a CurseForge modpack zip. [searchFolders] are looked through for files the player downloaded by hand. */
+    fun importZip(zip: Path, searchFolders: List<Path> = listOf(downloadsFolder())) = runImport { importer ->
+        val key = readCurseForgeKey()
+        val result = importer.importZip(zip, key?.let(::CurseForgeApi), searchFolders)
+        if (result is ImportResult.NeedsFiles) _pendingImport.value = PendingImport(zip, result.packName, result.files)
+        result
+    }
+
+    /** Imports a pack that the CurseForge app installed. [instanceFile] is the minecraftinstance.json in its folder. */
+    fun importAppFolder(instanceFile: Path) = runImport { it.importAppFolder(instanceFile) }
+
+    private fun runImport(work: (ModpackImporter) -> ImportResult) = changePacks("import modpack", "Could not import the modpack") {
+        when (val result = work(ModpackImporter(packStore, ::status))) {
+            is ImportResult.Installed -> {
+                val pack = result.pack
+                // Another pack can still be waiting for its files. Its downloads are kept until it is installed or cancelled.
+                _pendingImport.update { waiting -> waiting?.takeIf { it.packName != pack.name } }
+                if (_pendingImport.value == null) runCatching { ModpackImporter(packStore, ::status).discardDownloads() }
+                val saved = choose(_settings.value.loader, pack)
+                result.notes.forEach(::appendLog)
+                val unsaved = if (saved) "" else " The choice could not be saved for next time."
+                status("Installed ${pack.label}. It is selected on the Play tab.$unsaved${memoryAdvice(pack)}")
+            }
+            is ImportResult.NeedsFiles ->
+                status("${result.packName} needs ${result.files.size} files that you must download yourself. See the Modpacks tab.")
+        }
+    }
+
+    private fun memoryAdvice(pack: InstalledPack): String {
+        val memory = _settings.value.maxMemoryMb
+        val asked = pack.recommendedMemoryMb
+        return when {
+            asked != null && asked > memory -> " The pack asks for $asked MB of memory, and Settings allows $memory MB."
+            asked == null && pack.managedNames().size >= LARGE_PACK_MODS && memory < LARGE_PACK_MEMORY_MB ->
+                " A pack this large may need more than the $memory MB of memory that Settings allows."
+            else -> ""
+        }
+    }
+
+    /** Gives up an import that waits for files, and removes what it downloaded. */
+    fun cancelImport() = changePacks("cancel import", "Could not remove the downloaded files") {
+        _pendingImport.value = null
+        ModpackImporter(packStore, ::status).discardDownloads()
+        status("Import cancelled.")
+    }
+
+    /** Deletes an imported pack with its worlds. The window asks the player first. */
+    fun removeModpack(pack: InstalledPack) = changePacks("remove modpack", "Could not remove ${pack.label}") {
+        val dir = packStore.gameDir(pack.id)
+        val claim = LaunchClaim.tryAcquire(dir) ?: throw PackException(ModpackImporter.PACK_BUSY)
+        try {
+            if (GameLauncher.isGameRunning(dir)) throw PackException("Minecraft is running from this modpack. Close it first.")
+            if (_modpack.value?.id == pack.id) choose(_settings.value.loader, null)
+            packStore.deleteContents(pack.id)
+        } finally {
+            claim.release()
+        }
+        packStore.deleteEmpty(pack.id)
+        status("Removed ${pack.label}.")
+    }
+
+    /** Runs [work] in the background with the claim on the shared files, and reloads the list of packs afterwards. */
+    private fun changePacks(name: String, failure: String, work: () -> Unit) {
+        if (_busy.value) return
+        if (_gameRunning.value) {
+            status("Close Minecraft before changing modpacks.")
+            return
+        }
+        _busy.value = true
+        scope.launch(Dispatchers.IO) {
+            var installClaim: LaunchClaim? = null
+            try {
+                installClaim = claimSharedFiles() ?: return@launch
+                work()
+            } catch (e: Exception) {
+                Diagnostics.record(name, e)
+                status("$failure: ${friendly(e)}")
+            } finally {
+                runCatching { reloadModpacks() }.onFailure { Diagnostics.record("list modpacks", it) }
+                // The Mods tab may be open, and its list belongs to the folder that has just changed.
+                refreshLocalMods()
+                installClaim?.release()
+                _busy.value = false
+            }
+        }
+    }
+
+    /** Reads the packs again. The chosen one may have been updated, or left incomplete by an import that failed. */
+    private fun reloadModpacks() {
+        _modpacks.value = packStore.list()
+        _modpack.update { chosen -> chosen?.let { packStore.find(it.id) } }
+        _modsInstalled.value = isReady()
+    }
+
+    /**
+     * The chosen pack's record as it is on disk now. The caller holds the folder's claim. Another Lickity window may have
+     * updated or removed the pack since this one read it, and a pack that is not fully installed must not start.
+     */
+    private fun readAgain(chosen: InstalledPack): InstalledPack {
+        val current = packStore.find(chosen.id)
+        if (current != null && current.complete) {
+            _modpack.value = current
+            _modpacks.update { packs -> packs.map { if (it.id == current.id) current else it } }
+            _modsInstalled.value = isReady()
+            return current
+        }
+        reloadModpacks()
+        // If the pack is gone, the window now shows another game folder, so its list of mods must not stay.
+        _localMods.value = emptyList()
+        refreshLocalMods()
+        throw PackException(
+            if (current == null) {
+                "${chosen.label} is no longer installed."
+            } else {
+                "${chosen.label} is not fully installed. Import it again on the Modpacks tab."
+            },
+        )
+    }
+
+    /** Stores the player's CurseForge API key, encrypted where the system can. */
+    fun saveCurseForgeKey(typed: String) {
+        val key = typed.trim()
+        if (_busy.value) return
+        if (!CurseForgeApi.isUsableKey(key)) {
+            status("That is not a CurseForge API key. Copy the whole key, without spaces.")
+            return
+        }
+        _busy.value = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                curseForgeVault.save(key)
+                curseForgeKeyForNow = null
+                status("CurseForge API key saved, encrypted for your account on this computer.")
+            } catch (e: Exception) {
+                Diagnostics.record("save CurseForge key", e)
+                curseForgeKeyForNow = key
+                status("The CurseForge API key could not be stored on this computer, so it is used only until you close Lickity.")
+            } finally {
+                _curseForgeKey.value = curseForgeKeyInUse()
+                _busy.value = false
+            }
+        }
+    }
+
+    fun removeCurseForgeKey() {
+        if (_busy.value) return
+        curseForgeKeyForNow = null
+        try {
+            curseForgeVault.clear()
+        } catch (e: Exception) {
+            Diagnostics.record("remove CurseForge key", e)
+            status("The key could not be removed. Delete $CURSEFORGE_KEY_FILE in the Lickity data folder.")
+            return
+        }
+        _curseForgeKey.value = curseForgeKeyInUse()
+        status("CurseForge API key removed.")
+    }
+
+    /** The same order as [readCurseForgeKey]. */
+    private fun curseForgeKeyInUse(): CurseForgeKey = when {
+        curseForgeKeyFromEnvironment() != null -> CurseForgeKey.ENVIRONMENT
+        curseForgeKeyForNow != null -> CurseForgeKey.SESSION
+        Files.exists(curseForgeKeyFile) -> CurseForgeKey.SAVED
+        else -> CurseForgeKey.NONE
+    }
+
+    private fun curseForgeKeyFromEnvironment(): String? =
+        System.getenv(CurseForgeApi.KEY_VARIABLE)?.trim()?.takeIf(CurseForgeApi::isUsableKey)
+
+    private fun readCurseForgeKey(): String? = curseForgeKeyFromEnvironment() ?: curseForgeKeyForNow ?: try {
+        curseForgeVault.load()
+    } catch (e: IOException) {
+        throw PackException("The saved CurseForge API key could not be read. Remove it on the Modpacks tab and enter it again.", e)
+    }
+
+    private fun downloadsFolder(): Path = Path.of(System.getProperty("user.home"), "Downloads")
+
+    /** Opens the page of a file that the player must download. Only pages on CurseForge's own site are opened. */
+    fun openPage(file: ManualFile) {
+        val page = file.page ?: return
+        if (ModpackImporter.isCurseForgePage(page) && Desktop.isDesktopSupported()) {
+            runCatching { Desktop.getDesktop().browse(URI(page)) }.onFailure { status("Could not open the browser. The page is $page") }
+        }
+    }
+
+    /** The checks for an imported pack before it starts. Missing mods are reported, not repaired: the player may have removed them. */
+    private fun checkModpack(pack: InstalledPack) {
+        PackSupport.check(pack.minecraft, "${pack.loader.name.lowercase()}-${pack.loaderVersion}")
+        val missing = packStore.missingMods(pack)
+        if (missing.isNotEmpty()) {
+            appendLog("${missing.size} of the pack's mods are missing: ${missing.joinToString(", ")}. Import the pack again to restore them.")
         }
     }
 
@@ -497,11 +770,18 @@ class LauncherModel(private val scope: CoroutineScope) {
                     status("Minecraft is already running, or its lock file cannot be read. Close Minecraft before starting another copy.")
                     return@launch
                 }
-                val pack = PackManifest.load(_settings.value.loader)
+                val modpack = _modpack.value?.let(::readAgain)
+                val pack = if (modpack == null) {
+                    PackManifest.load(_settings.value.loader)
+                } else {
+                    checkModpack(modpack)
+                    // Only the game and the loader are installed. An imported pack never gets Lickity's own mods.
+                    PackManifest.load(modpack.loader).copy(mods = emptyList())
+                }
                 installClaim = claimSharedFiles() ?: return@launch
                 val javaExe = JavaRuntime.ensureInstalled(::status)
                 // Checks everything again. After the first run this is quick, and any damaged or missing file is repaired.
-                val game = GameInstaller(pack, ::status).install(_settings.value, javaExe)
+                val game = GameInstaller(pack, gameDir, ::status).install(_settings.value, javaExe)
                 installClaim.release()
                 val left = _settings.value.removedJvmOptions()
                 if (left.isNotEmpty()) appendLog("Left out of the JVM options: ${left.joinToString(" ")}")
@@ -530,6 +810,7 @@ class LauncherModel(private val scope: CoroutineScope) {
     /** Short text for the window. The full error goes to launcher.log (see Diagnostics). */
     private fun friendly(error: Throwable): String = when (error) {
         is MicrosoftAuth.AuthException -> error.message ?: "Sign-in failed."
+        is PackException -> error.message
         is HttpTimeoutException -> "The connection timed out. Check your internet connection and try again."
         is IOException -> "A network or file error happened. Check your connection and disk space, then try again."
         else -> "Something unexpected went wrong. Details are in launcher.log in the logs folder."
@@ -552,7 +833,7 @@ fun LauncherRoot() {
 }
 
 /** The screens of the launcher window, shown as tabs. */
-private enum class Page { Play, Mods, Settings }
+private enum class Page { Play, Mods, Modpacks, Settings }
 
 @Composable
 fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
@@ -568,6 +849,8 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
     val instructions by model.deviceInstructions.collectAsState()
     val log by model.log.collectAsState()
     val localMods by model.localMods.collectAsState()
+    val modpack by model.modpack.collectAsState()
+    val modpacks by model.modpacks.collectAsState()
     val settings by model.settings.collectAsState()
     // Read once: the client ID comes from the environment, the built-in value, or local.properties at launch.
     val signInConfigured = remember { AzureConfig.clientId() != null }
@@ -605,7 +888,17 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    LoaderChoice(settings.loader, enabled = !busy && !gameRunning, onSelect = model::selectLoader)
+                    LoaderChoice(
+                        selected = settings.loader.takeIf { modpack == null },
+                        enabled = !busy && !gameRunning,
+                        onSelect = model::selectLoader,
+                    )
+                    if (modpacks.isNotEmpty()) {
+                        ModpackChoice(modpacks, modpack?.id, enabled = !busy && !gameRunning, onSelect = model::selectModpack)
+                    }
+                    if (modpack?.complete == false) {
+                        Text("This modpack was not fully installed. Import it again on the Modpacks tab.", fontSize = 14.sp)
+                    }
                     Surface(
                         tonalElevation = 2.dp,
                         shape = MaterialTheme.shapes.medium,
@@ -626,8 +919,10 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                                 Text("Sign in with Microsoft")
                             }
                         } else {
-                            OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
-                                Text(if (modsInstalled) "Reinstall pack mods" else "Install pack mods")
+                            if (modpack == null) {
+                                OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
+                                    Text(if (modsInstalled) "Reinstall pack mods" else "Install pack mods")
+                                }
                             }
                             Button(
                                 onClick = { model.play() },
@@ -641,7 +936,11 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                         items(log) { line -> Text(line, fontSize = 12.sp) }
                     }
                 }
-                Page.Mods -> ModsPage(model, settings.loader, localMods, busy, gameRunning)
+                Page.Mods -> {
+                    val loader = modpack?.loader ?: settings.loader
+                    ModsPage(model, modpack?.label ?: loader.displayName, loader, localMods, busy, gameRunning)
+                }
+                Page.Modpacks -> ModpacksPage(model, status, busy, gameRunning)
                 Page.Settings -> SettingsPanel(model)
             }
         }
@@ -651,32 +950,45 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
 
 /** Chooses between the mod loaders. Each has its own game folder, so switching never mixes their mods. */
 @Composable
-private fun LoaderChoice(selected: ModLoader, enabled: Boolean, onSelect: (ModLoader) -> Unit) {
+private fun LoaderChoice(selected: ModLoader?, enabled: Boolean, onSelect: (ModLoader) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Mod loader", modifier = Modifier.padding(end = 8.dp))
         ModLoader.entries.forEach { loader ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .selectable(
-                        selected = loader == selected,
-                        enabled = enabled,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(loader) },
-                    )
-                    .padding(end = 16.dp),
-            ) {
-                // The whole row is the button, so the label can be clicked too.
-                RadioButton(selected = loader == selected, onClick = null, enabled = enabled, modifier = Modifier.padding(8.dp))
-                Text(loader.displayName)
-            }
+            RadioChoice(loader.displayName, selected = loader == selected, enabled = enabled) { onSelect(loader) }
         }
+    }
+}
+
+/** Chooses one of the imported modpacks instead of Lickity's own pack. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModpackChoice(packs: List<InstalledPack>, selectedId: String?, enabled: Boolean, onSelect: (InstalledPack) -> Unit) {
+    FlowRow(verticalArrangement = Arrangement.Center) {
+        Text("Modpack", modifier = Modifier.padding(end = 8.dp, top = 8.dp))
+        packs.forEach { pack ->
+            RadioChoice(pack.label, selected = pack.id == selectedId, enabled = enabled) { onSelect(pack) }
+        }
+    }
+}
+
+@Composable
+private fun RadioChoice(label: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+            .padding(end = 16.dp),
+    ) {
+        // The whole row is the button, so the label can be clicked too.
+        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(8.dp))
+        Text(label)
     }
 }
 
 @Composable
 private fun ModsPage(
     model: LauncherModel,
+    packName: String,
     loader: ModLoader,
     mods: List<LocalMods.Entry>,
     busy: Boolean,
@@ -684,7 +996,7 @@ private fun ModsPage(
 ) {
     val canChange = !busy && !gameRunning
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Mods in your ${loader.displayName} game folder", fontSize = 20.sp)
+        Text("Mods in your $packName game folder", fontSize = 20.sp)
         Text(
             "Mods you add run with the same access as Minecraft. Only add mods you trust, from their official source.",
             fontSize = 12.sp,

@@ -67,6 +67,8 @@ The launcher in `launcher/` installs Minecraft 1.21.1, Fabric 0.20.1 or NeoForge
 pack's mods, then starts the game. Choose the mod loader on the Play tab. See [docs/NEOFORGE.md](docs/NEOFORGE.md) for
 how NeoForge is installed. Building it needs JDK 21.
 
+It can also import CurseForge modpacks that you choose, on the Modpacks tab. See [docs/MODPACKS.md](docs/MODPACKS.md).
+
 ```powershell
 cd launcher
 .\gradlew.bat run
@@ -75,7 +77,8 @@ cd launcher
 Signing in needs a Microsoft Azure client ID. Without one, the sign-in button stays disabled. See
 [docs/AUTH.md](docs/AUTH.md).
 
-Every download is checked against a hash from a trusted source before the launcher uses it.
+Every download is checked against a hash from a trusted source before the launcher uses it. The files that an imported
+modpack brings itself, such as its configuration, have no such hash.
 
 ## Repository layout
 
@@ -85,7 +88,7 @@ Every download is checked against a hash from a trusted source before the launch
 | `core-mod/` | Companion Fabric mod: HUD, config screen, and optional performance caps. |
 | `core-mod-neoforge/` | The same mod for NeoForge. Shares its loader-neutral code with `core-mod/`. |
 | `launcher/` | Desktop launcher (Kotlin, Compose). Installs Minecraft, the mod loader, and the pack, then starts the game. |
-| `docs/` | JVM flags, profiling notes, sign-in setup, NeoForge notes, and benchmarks. |
+| `docs/` | JVM flags, profiling notes, sign-in setup, NeoForge notes, CurseForge modpacks, and benchmarks. |
 | `tools/` | Offline checks for the pack metadata. |
 | `THIRD_PARTY.md` | License and source for every third-party mod. |
 | `LICENSE` | GPL-3.0. Applies to Lickity's own code. |

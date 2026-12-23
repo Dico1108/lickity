@@ -4,6 +4,7 @@ import dev.lickity.launcher.io.deleteRecursively
 import dev.lickity.launcher.io.deleteStaleStaging
 import dev.lickity.launcher.io.moveWithRetry
 import dev.lickity.launcher.io.syncTree
+import dev.lickity.launcher.modpack.CurseForgeApi
 import dev.lickity.launcher.mojang.Library
 import dev.lickity.launcher.mojang.NeoForgeInstallProfile
 import dev.lickity.launcher.mojang.NeoForgeVersion
@@ -214,6 +215,7 @@ internal class NeoForgeInstaller(
             .redirectOutput(output.toFile())
         // Java options set for other programs on this computer must not change what the steps produce.
         builder.environment().keys.removeAll(JAVA_ENVIRONMENT)
+        CurseForgeApi.removeKeyFrom(builder.environment())
         val process = builder.start()
         try {
             process.outputStream.close()

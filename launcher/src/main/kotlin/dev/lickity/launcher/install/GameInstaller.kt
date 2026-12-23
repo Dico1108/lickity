@@ -65,12 +65,16 @@ internal fun isUsableFabricProfile(profile: FabricProfile, minecraftVersion: Str
  */
 class GameInstaller(
     private val pack: PackManifest,
+    /** The game folder to prepare. An imported modpack has its own. */
+    private val gameDir: Path,
     private val log: (String) -> Unit,
 ) {
+    /** Prepares the game folder of Lickity's own pack. */
+    constructor(pack: PackManifest, log: (String) -> Unit) : this(pack, AppPaths.gameDir(pack.loader), log)
+
     private val json = Json { ignoreUnknownKeys = true }
     private val mc = AppPaths.minecraftDir
     private val mcVersion = pack.minecraft
-    private val gameDir = AppPaths.gameDir(pack.loader)
     private val librariesDir = mc.resolve("libraries")
 
     /** What installing the loader adds to the game. */
