@@ -143,7 +143,7 @@ internal class CurseForgeApi(
         private const val ATTEMPTS = 3
         private const val RETRY_MS = 1000L
         private const val KEY_REFUSED =
-            "CurseForge did not accept the API key. Check the key on the Modpacks tab, then try again."
+            "CurseForge did not accept the API key. Check the key on the Add a modpack page, then try again."
         private val KEY_CHARS = '!'..'~'
 
         /** True if [key] can be sent as a header: visible ASCII characters only. */

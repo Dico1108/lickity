@@ -1,6 +1,6 @@
 # NeoForge
 
-The launcher can install NeoForge 21.1.268 for Minecraft 1.21.1 instead of Fabric. Choose it on the Play tab. Each
+The launcher can install NeoForge 21.1.268 for Minecraft 1.21.1 instead of Fabric. Choose it in the list on the left. Each
 loader has its own game folder, so mods, worlds, and options are separate.
 
 ## How it is installed
@@ -26,7 +26,7 @@ tested.
 
 ## Mods
 
-Mods added on the Mods tab must be made for the chosen loader. A mod for the other loader is refused with a message that
+Mods that you add must be made for the chosen loader. A mod for the other loader is refused with a message that
 says which loader it is for.
 
 ## Changing the NeoForge version

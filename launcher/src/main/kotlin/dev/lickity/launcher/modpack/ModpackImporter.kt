@@ -458,7 +458,7 @@ internal class ModpackImporter(
             val ownMods = ownMods(dir, pack)
             if (ownMods.isNotEmpty()) {
                 notes += "Kept mods that are not in this version of the pack: ${some(ownMods)}. If Minecraft does not start, turn " +
-                    "them off on the Mods tab."
+                    "them off in the pack's list of mods."
             }
             if (replaced.isNotEmpty()) {
                 notes += "The new version replaced files that were changed on this computer: ${some(replaced)}. The changed copies " +

@@ -1,6 +1,6 @@
 # CurseForge modpacks
 
-The launcher can import modpacks from CurseForge, on the **Modpacks** tab. Lickity includes and suggests none: you choose
+The launcher can import modpacks from CurseForge, on the **Add a modpack** page. Lickity includes and suggests none: you choose
 the pack. Each imported pack has its own game folder, so its mods, worlds, and options stay apart from Lickity's own packs.
 Lickity's performance mods are not added to it.
 
@@ -20,7 +20,7 @@ without one.
 ### From the CurseForge app (no key)
 
 1. Install the pack in the CurseForge app, and wait until it finishes.
-2. In Lickity, open **Modpacks** and choose **Choose minecraftinstance.json**. The file is in the pack's folder, usually
+2. In Lickity, open **Add a modpack** and choose **Choose minecraftinstance.json**. The file is in the pack's folder, usually
    `curseforge\minecraft\Instances\<pack>` in your user folder.
 
 Lickity copies the pack. It does not change the CurseForge app's folder. Worlds, screenshots, logs, and links are not copied. To
@@ -30,7 +30,7 @@ This also covers mods whose authors allow downloads only through CurseForge itse
 
 ### From a modpack zip (your own key)
 
-1. Get an API key at [console.curseforge.com](https://console.curseforge.com/), and save it on the Modpacks tab. On Windows
+1. Get an API key at [console.curseforge.com](https://console.curseforge.com/), and save it on the same page. On Windows
    it is encrypted for your account. On macOS and Linux it is kept only until you close Lickity. You can also set
    `LICKITY_CURSEFORGE_API_KEY`.
 2. Download the pack's zip from CurseForge (the client pack, not the server pack), and choose it in Lickity.
@@ -50,8 +50,8 @@ new version can change them.
 - Your worlds, options, server list, screenshots, schematics, and the maps and waypoints of common map mods are kept.
 - A configuration file that you changed is kept, unless the new version changes it too. Then the new one is used, and your
   copy goes to `.lickity-replaced` in the pack's folder.
-- Mods that you added yourself are kept, and the launcher names them on the Play tab after the import. If Minecraft does not
-  start after an update, turn them off on the Mods tab.
+- Mods that you added yourself are kept, and the launcher names them in the pack's log after the import. If Minecraft does not
+  start after an update, turn them off in the pack's list of mods.
 
 ## Memory
 

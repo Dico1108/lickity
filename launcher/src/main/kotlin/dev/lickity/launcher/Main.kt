@@ -1,49 +1,10 @@
 package dev.lickity.launcher
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import dev.lickity.launcher.auth.MicrosoftAuth
 import dev.lickity.launcher.auth.SecretVault
 import dev.lickity.launcher.config.AppPaths
@@ -76,17 +37,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
-import java.awt.FileDialog
-import java.awt.Frame
-import java.io.File
+import java.awt.Dimension
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.net.URI
 import java.net.http.HttpTimeoutException
 import java.util.concurrent.ConcurrentLinkedQueue
-
-private const val DISCLAIMER = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
 
 /** Lines kept on screen, and how often queued lines are shown. */
 private const val LOG_LINES = 300
@@ -115,8 +72,11 @@ enum class CurseForgeKey { NONE, SAVED, SESSION, ENVIRONMENT }
 /** An import that waits for the player to download [files] in the browser. */
 data class PendingImport(val zip: Path, val packName: String, val files: List<ManualFile>)
 
+/** The code that the player enters at [link] to approve a sign-in. */
+data class SignInCode(val code: String, val link: String)
+
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
-class LauncherModel(private val scope: CoroutineScope) {
+class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
     private val _status = MutableStateFlow("Sign in to start.")
     val status: StateFlow<String> = _status.asStateFlow()
 
@@ -134,11 +94,12 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val vault: SecretVault = SecretVault.forThisSystem(AppPaths.dataDir.resolve(SAVED_SIGN_IN_FILE))
 
     private val _localMods = MutableStateFlow<List<LocalMods.Entry>>(emptyList())
-    /** The mods in the game folder, pack and local, for the Mods tab. Reload with [refreshLocalMods]. */
+    /** The mods in the game folder, pack and local, for the list on the page. Reload with [refreshLocalMods]. */
     val localMods: StateFlow<List<LocalMods.Entry>> = _localMods.asStateFlow()
 
-    private val _deviceInstructions = MutableStateFlow<String?>(null)
-    val deviceInstructions: StateFlow<String?> = _deviceInstructions.asStateFlow()
+    private val _signInCode = MutableStateFlow<SignInCode?>(null)
+    /** Set while Microsoft waits for the player's approval in the browser. */
+    val signInCode: StateFlow<SignInCode?> = _signInCode.asStateFlow()
 
     private val _log = MutableStateFlow<List<String>>(emptyList())
     val log: StateFlow<List<String>> = _log.asStateFlow()
@@ -248,19 +209,19 @@ class LauncherModel(private val scope: CoroutineScope) {
             null
         }
 
-    fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
+    override fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         _settings.update(transform)
         _settingsNotice.value = null
     }
 
     /** Switches to Lickity's own pack for [loader]. */
-    fun selectLoader(loader: ModLoader) {
+    override fun selectLoader(loader: ModLoader) {
         if (_busy.value || _gameRunning.value || (loader == _settings.value.loader && _modpack.value == null)) return
-        if (choose(loader, null)) status("${loader.displayName} is selected. It has its own mods, worlds, and options.")
+        if (choose(loader, null)) status("${entryName(loader)} is selected. It has its own mods, worlds, and options.")
     }
 
     /** Switches to an imported pack. The mod loader chosen for Lickity's own pack is kept for later. */
-    fun selectModpack(pack: InstalledPack) {
+    override fun selectModpack(pack: InstalledPack) {
         if (_busy.value || _gameRunning.value || pack.id == _modpack.value?.id) return
         if (choose(_settings.value.loader, pack)) status("${pack.label} is selected. It has its own mods, worlds, and options.")
     }
@@ -280,7 +241,7 @@ class LauncherModel(private val scope: CoroutineScope) {
             true
         } catch (e: Exception) {
             Diagnostics.record("save mod loader", e)
-            status("${pack?.label ?: loader.displayName} is selected, but the choice could not be saved for next time.")
+            status("${pack?.label ?: entryName(loader)} is selected, but the choice could not be saved for next time.")
             false
         }
     }
@@ -291,7 +252,7 @@ class LauncherModel(private val scope: CoroutineScope) {
     /** The jars in the chosen game folder that belong to its pack. */
     private fun managedNames(): Set<String> = _modpack.value?.managedNames() ?: GameInstaller.managedNames(gameDir)
 
-    fun saveSettings() {
+    override fun saveSettings() {
         try {
             val checked = synchronized(settingsLock) {
                 _settings.value.checked().also {
@@ -325,7 +286,7 @@ class LauncherModel(private val scope: CoroutineScope) {
         if (batch.isNotEmpty()) _log.update { (it + batch).takeLast(LOG_LINES) }
     }
 
-    fun signIn() {
+    override fun signIn() {
         if (_busy.value) return
         val clientId = AzureConfig.clientId()
         if (clientId == null) {
@@ -338,13 +299,13 @@ class LauncherModel(private val scope: CoroutineScope) {
             try {
                 status("Requesting a sign-in code from Microsoft...")
                 val code = MicrosoftAuth.startDeviceFlow(clientId)
-                _deviceInstructions.value = "Enter ${code.user_code} at ${code.verification_uri}"
+                _signInCode.value = SignInCode(code.user_code, code.verification_uri)
                 if (isMicrosoftLink(code.verification_uri) && Desktop.isDesktopSupported()) {
                     runCatching { Desktop.getDesktop().browse(URI(code.verification_uri)) }
                 }
                 status("Waiting for you to approve in the browser...")
                 val tokens = MicrosoftAuth.pollForMicrosoftToken(clientId, code)
-                _deviceInstructions.value = null
+                _signInCode.value = null
                 status("Signing in to Minecraft...")
                 val session = MicrosoftAuth.completeSignIn(tokens.accessToken)
                 _session.value = session
@@ -360,7 +321,7 @@ class LauncherModel(private val scope: CoroutineScope) {
                     },
                 )
             } catch (e: Exception) {
-                _deviceInstructions.value = null
+                _signInCode.value = null
                 Diagnostics.record("sign in", e)
                 status("Sign-in failed: ${friendly(e)}")
             } finally {
@@ -441,7 +402,7 @@ class LauncherModel(private val scope: CoroutineScope) {
     }
 
     /** Installs the performance mods. A separate step from Play, because it makes the game a modded version. */
-    fun installMods() {
+    override fun installMods() {
         // An imported pack has its own mods. Lickity's are never added to it.
         if (_busy.value || _modpack.value != null) return
         if (_gameRunning.value) {
@@ -481,10 +442,10 @@ class LauncherModel(private val scope: CoroutineScope) {
     }
 
     /** Signs out and removes the sign-in saved on this computer. The next sign-in asks for approval in the browser again. */
-    fun signOut() {
+    override fun signOut() {
         if (_busy.value) return
         _session.value = null
-        _deviceInstructions.value = null
+        _signInCode.value = null
         if (forgetSavedAccount()) {
             status("Signed out. The sign-in saved on this computer has been removed.")
         } else {
@@ -492,8 +453,8 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
-    /** Reloads the list of mods in the game folder for the Mods tab. */
-    fun refreshLocalMods() {
+    /** Reloads the list of mods in the game folder. */
+    override fun refreshLocalMods() {
         scope.launch(Dispatchers.IO) {
             try {
                 // Read once, so the folder and the pack's list always belong to the same pack.
@@ -510,7 +471,7 @@ class LauncherModel(private val scope: CoroutineScope) {
     }
 
     /** Adds, turns on or off, or removes a local mod. Runs under the game folder's claim, like installing mods. */
-    fun changeLocalMods(action: (Path, Set<String>) -> LocalMods.Result) {
+    override fun changeLocalMods(action: (Path, Set<String>) -> LocalMods.Result) {
         if (_busy.value) return
         if (_gameRunning.value) {
             status("Close Minecraft before changing mods.")
@@ -547,16 +508,16 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
-    /** Imports a CurseForge modpack zip. [searchFolders] are looked through for files the player downloaded by hand. */
-    fun importZip(zip: Path, searchFolders: List<Path> = listOf(downloadsFolder())) = runImport { importer ->
+    /** Imports a CurseForge modpack zip. [downloads] is looked through for files the player downloaded by hand. */
+    override fun importZip(zip: Path, downloads: Path) = runImport { importer ->
         val key = readCurseForgeKey()
-        val result = importer.importZip(zip, key?.let(::CurseForgeApi), searchFolders)
+        val result = importer.importZip(zip, key?.let(::CurseForgeApi), listOf(downloads))
         if (result is ImportResult.NeedsFiles) _pendingImport.value = PendingImport(zip, result.packName, result.files)
         result
     }
 
     /** Imports a pack that the CurseForge app installed. [instanceFile] is the minecraftinstance.json in its folder. */
-    fun importAppFolder(instanceFile: Path) = runImport { it.importAppFolder(instanceFile) }
+    override fun importAppFolder(instanceFile: Path) = runImport { it.importAppFolder(instanceFile) }
 
     private fun runImport(work: (ModpackImporter) -> ImportResult) = changePacks("import modpack", "Could not import the modpack") {
         when (val result = work(ModpackImporter(packStore, ::status))) {
@@ -568,10 +529,10 @@ class LauncherModel(private val scope: CoroutineScope) {
                 val saved = choose(_settings.value.loader, pack)
                 result.notes.forEach(::appendLog)
                 val unsaved = if (saved) "" else " The choice could not be saved for next time."
-                status("Installed ${pack.label}. It is selected on the Play tab.$unsaved${memoryAdvice(pack)}")
+                status("Installed ${pack.label}. It is selected in the list.$unsaved${memoryAdvice(pack)}")
             }
             is ImportResult.NeedsFiles ->
-                status("${result.packName} needs ${result.files.size} files that you must download yourself. See the Modpacks tab.")
+                status("${result.packName} needs ${result.files.size} files that you must download yourself. They are listed on the Add a modpack page.")
         }
     }
 
@@ -587,14 +548,14 @@ class LauncherModel(private val scope: CoroutineScope) {
     }
 
     /** Gives up an import that waits for files, and removes what it downloaded. */
-    fun cancelImport() = changePacks("cancel import", "Could not remove the downloaded files") {
+    override fun cancelImport() = changePacks("cancel import", "Could not remove the downloaded files") {
         _pendingImport.value = null
         ModpackImporter(packStore, ::status).discardDownloads()
         status("Import cancelled.")
     }
 
     /** Deletes an imported pack with its worlds. The window asks the player first. */
-    fun removeModpack(pack: InstalledPack) = changePacks("remove modpack", "Could not remove ${pack.label}") {
+    override fun removeModpack(pack: InstalledPack) = changePacks("remove modpack", "Could not remove ${pack.label}") {
         val dir = packStore.gameDir(pack.id)
         val claim = LaunchClaim.tryAcquire(dir) ?: throw PackException(ModpackImporter.PACK_BUSY)
         try {
@@ -626,7 +587,7 @@ class LauncherModel(private val scope: CoroutineScope) {
                 status("$failure: ${friendly(e)}")
             } finally {
                 runCatching { reloadModpacks() }.onFailure { Diagnostics.record("list modpacks", it) }
-                // The Mods tab may be open, and its list belongs to the folder that has just changed.
+                // The list of mods may be on screen, and it belongs to the folder that has just changed.
                 refreshLocalMods()
                 installClaim?.release()
                 _busy.value = false
@@ -661,13 +622,13 @@ class LauncherModel(private val scope: CoroutineScope) {
             if (current == null) {
                 "${chosen.label} is no longer installed."
             } else {
-                "${chosen.label} is not fully installed. Import it again on the Modpacks tab."
+                "${chosen.label} is not fully installed. Import it again."
             },
         )
     }
 
     /** Stores the player's CurseForge API key, encrypted where the system can. */
-    fun saveCurseForgeKey(typed: String) {
+    override fun saveCurseForgeKey(typed: String) {
         val key = typed.trim()
         if (_busy.value) return
         if (!CurseForgeApi.isUsableKey(key)) {
@@ -691,7 +652,7 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
-    fun removeCurseForgeKey() {
+    override fun removeCurseForgeKey() {
         if (_busy.value) return
         curseForgeKeyForNow = null
         try {
@@ -719,13 +680,11 @@ class LauncherModel(private val scope: CoroutineScope) {
     private fun readCurseForgeKey(): String? = curseForgeKeyFromEnvironment() ?: curseForgeKeyForNow ?: try {
         curseForgeVault.load()
     } catch (e: IOException) {
-        throw PackException("The saved CurseForge API key could not be read. Remove it on the Modpacks tab and enter it again.", e)
+        throw PackException("The saved CurseForge API key could not be read. Remove it on the Add a modpack page and enter it again.", e)
     }
 
-    private fun downloadsFolder(): Path = Path.of(System.getProperty("user.home"), "Downloads")
-
     /** Opens the page of a file that the player must download. Only pages on CurseForge's own site are opened. */
-    fun openPage(file: ManualFile) {
+    override fun openPage(file: ManualFile) {
         val page = file.page ?: return
         if (ModpackImporter.isCurseForgePage(page) && Desktop.isDesktopSupported()) {
             runCatching { Desktop.getDesktop().browse(URI(page)) }.onFailure { status("Could not open the browser. The page is $page") }
@@ -741,7 +700,7 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
-    fun play() {
+    override fun play() {
         val session = _session.value ?: run {
             status("Sign in first.")
             return
@@ -818,286 +777,13 @@ class LauncherModel(private val scope: CoroutineScope) {
 }
 
 fun main() = application {
-    Window(onCloseRequest = ::exitApplication, title = "Lickity Launcher") {
+    Window(
+        onCloseRequest = ::exitApplication,
+        state = rememberWindowState(size = DpSize(1080.dp, 740.dp)),
+        title = "Lickity Launcher",
+        icon = LickityIcon,
+    ) {
+        window.minimumSize = Dimension(820, 600)
         LauncherRoot()
-    }
-}
-
-/** Holds the light or dark choice and applies it to the whole window. Starts in light mode. */
-@Composable
-fun LauncherRoot() {
-    var dark by remember { mutableStateOf(false) }
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-        LauncherScreen(dark = dark, onToggleDark = { dark = !dark })
-    }
-}
-
-/** The screens of the launcher window, shown as tabs. */
-private enum class Page { Play, Mods, Modpacks, Settings }
-
-@Composable
-fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
-    val scope = rememberCoroutineScope()
-    val model = remember { LauncherModel(scope) }
-    var page by remember { mutableStateOf(Page.Play) }
-
-    val status by model.status.collectAsState()
-    val busy by model.busy.collectAsState()
-    val gameRunning by model.gameRunning.collectAsState()
-    val session by model.session.collectAsState()
-    val modsInstalled by model.modsInstalled.collectAsState()
-    val instructions by model.deviceInstructions.collectAsState()
-    val log by model.log.collectAsState()
-    val localMods by model.localMods.collectAsState()
-    val modpack by model.modpack.collectAsState()
-    val modpacks by model.modpacks.collectAsState()
-    val settings by model.settings.collectAsState()
-    // Read once: the client ID comes from the environment, the built-in value, or local.properties at launch.
-    val signInConfigured = remember { AzureConfig.clientId() != null }
-
-    LaunchedEffect(page) {
-        if (page == Page.Mods) model.refreshLocalMods()
-    }
-
-    // Surface paints the window background and sets the text colour for every child, so dark mode covers the whole window.
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-        contentColor = MaterialTheme.colorScheme.onBackground,
-    ) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Lickity", fontSize = 32.sp)
-                Text(DISCLAIMER, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            OutlinedButton(onClick = onToggleDark) { Text(if (dark) "Light mode" else "Dark mode") }
-        }
-        TabRow(selectedTabIndex = page.ordinal) {
-            Page.entries.forEach { p ->
-                Tab(selected = page == p, onClick = { page = p }, text = { Text(p.name) })
-            }
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            when (page) {
-                Page.Play -> Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    LoaderChoice(
-                        selected = settings.loader.takeIf { modpack == null },
-                        enabled = !busy && !gameRunning,
-                        onSelect = model::selectLoader,
-                    )
-                    if (modpacks.isNotEmpty()) {
-                        ModpackChoice(modpacks, modpack?.id, enabled = !busy && !gameRunning, onSelect = model::selectModpack)
-                    }
-                    if (modpack?.complete == false) {
-                        Text("This modpack was not fully installed. Import it again on the Modpacks tab.", fontSize = 14.sp)
-                    }
-                    Surface(
-                        tonalElevation = 2.dp,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(status, fontSize = 16.sp)
-                            instructions?.let { Text(it, fontSize = 18.sp) }
-                            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (session == null) {
-                            Button(onClick = { model.signIn() }, enabled = !busy && signInConfigured) {
-                                Text("Sign in with Microsoft")
-                            }
-                        } else {
-                            if (modpack == null) {
-                                OutlinedButton(onClick = { model.installMods() }, enabled = !busy && !gameRunning) {
-                                    Text(if (modsInstalled) "Reinstall pack mods" else "Install pack mods")
-                                }
-                            }
-                            Button(
-                                onClick = { model.play() },
-                                enabled = !busy && !gameRunning && modsInstalled,
-                            ) { Text("Play") }
-                            OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out and forget") }
-                        }
-                    }
-                    Text("Activity", fontSize = 14.sp)
-                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        items(log) { line -> Text(line, fontSize = 12.sp) }
-                    }
-                }
-                Page.Mods -> {
-                    val loader = modpack?.loader ?: settings.loader
-                    ModsPage(model, modpack?.label ?: loader.displayName, loader, localMods, busy, gameRunning)
-                }
-                Page.Modpacks -> ModpacksPage(model, status, busy, gameRunning)
-                Page.Settings -> SettingsPanel(model)
-            }
-        }
-    }
-    }
-}
-
-/** Chooses between the mod loaders. Each has its own game folder, so switching never mixes their mods. */
-@Composable
-private fun LoaderChoice(selected: ModLoader?, enabled: Boolean, onSelect: (ModLoader) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Mod loader", modifier = Modifier.padding(end = 8.dp))
-        ModLoader.entries.forEach { loader ->
-            RadioChoice(loader.displayName, selected = loader == selected, enabled = enabled) { onSelect(loader) }
-        }
-    }
-}
-
-/** Chooses one of the imported modpacks instead of Lickity's own pack. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ModpackChoice(packs: List<InstalledPack>, selectedId: String?, enabled: Boolean, onSelect: (InstalledPack) -> Unit) {
-    FlowRow(verticalArrangement = Arrangement.Center) {
-        Text("Modpack", modifier = Modifier.padding(end = 8.dp, top = 8.dp))
-        packs.forEach { pack ->
-            RadioChoice(pack.label, selected = pack.id == selectedId, enabled = enabled) { onSelect(pack) }
-        }
-    }
-}
-
-@Composable
-private fun RadioChoice(label: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-            .padding(end = 16.dp),
-    ) {
-        // The whole row is the button, so the label can be clicked too.
-        RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(8.dp))
-        Text(label)
-    }
-}
-
-@Composable
-private fun ModsPage(
-    model: LauncherModel,
-    packName: String,
-    loader: ModLoader,
-    mods: List<LocalMods.Entry>,
-    busy: Boolean,
-    gameRunning: Boolean,
-) {
-    val canChange = !busy && !gameRunning
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Mods in your $packName game folder", fontSize = 20.sp)
-        Text(
-            "Mods you add run with the same access as Minecraft. Only add mods you trust, from their official source.",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                onClick = {
-                    chooseJar(loader)?.let { file ->
-                        model.changeLocalMods { dir, managed -> LocalMods.addFile(file, dir, managed, loader) }
-                    }
-                },
-                enabled = canChange,
-            ) { Text("Add a mod (.jar or .zip)") }
-            OutlinedButton(onClick = { model.refreshLocalMods() }, enabled = !busy) { Text("Refresh") }
-        }
-        if (mods.isEmpty()) {
-            Text("No mods yet. Install pack mods on the Play tab, or add your own jar here.", fontSize = 14.sp)
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(mods, key = { it.fileName }) { mod ->
-                ModRow(
-                    mod = mod,
-                    canChange = canChange,
-                    onToggle = { on ->
-                        model.changeLocalMods { dir, managed -> LocalMods.setEnabled(dir, mod.fileName, on, managed) }
-                    },
-                    onRemove = {
-                        model.changeLocalMods { dir, managed -> LocalMods.remove(dir, mod.fileName, managed) }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModRow(mod: LocalMods.Entry, canChange: Boolean, onToggle: (Boolean) -> Unit, onRemove: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        val label = mod.fileName.removeSuffix(LocalMods.DISABLED_SUFFIX)
-        Text(if (mod.enabled) label else "$label (off)", modifier = Modifier.weight(1f))
-        if (mod.managed) {
-            Text("From the pack", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            Checkbox(checked = mod.enabled, onCheckedChange = onToggle, enabled = canChange)
-            OutlinedButton(onClick = onRemove, enabled = canChange) { Text("Remove") }
-        }
-    }
-}
-
-/** Asks for a mod .jar or .zip with the system file dialog. Returns null if the player cancels. */
-private fun chooseJar(loader: ModLoader): Path? {
-    val dialog = FileDialog(null as Frame?, "Choose a ${loader.displayName} mod (.jar or .zip)", FileDialog.LOAD)
-    dialog.setFilenameFilter { _, name -> name.endsWith(".jar", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true) }
-    dialog.isVisible = true
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name).toPath()
-}
-
-@Composable
-private fun SettingsPanel(model: LauncherModel) {
-    val settings by model.settings.collectAsState()
-    val notice by model.settingsNotice.collectAsState()
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Memory: ${settings.maxMemoryMb} MB")
-        Slider(
-            value = settings.maxMemoryMb.toFloat(),
-            onValueChange = { v -> model.updateSettings { it.copy(maxMemoryMb = v.toInt()) } },
-            valueRange = LauncherSettings.MIN_MEMORY_MB.toFloat()..LauncherSettings.MAX_MEMORY_MB.toFloat(),
-            steps = 27,
-        )
-        OutlinedTextField(
-            value = settings.jvmArgs ?: LauncherSettings.DEFAULT_JVM_ARGS,
-            onValueChange = { v ->
-                // Typing the defaults back stores "no override", so future default improvements still apply.
-                val override = v.takeIf { text -> text != LauncherSettings.DEFAULT_JVM_ARGS }
-                model.updateSettings { it.copy(jvmArgs = override) }
-            },
-            label = { Text("Extra JVM arguments") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = settings.enableSodium,
-                onCheckedChange = { v -> model.updateSettings { it.copy(enableSodium = v) } },
-            )
-            Text("Sodium (PolyForm Shield license, see THIRD_PARTY.md)")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = settings.enableEntityCulling,
-                onCheckedChange = { v -> model.updateSettings { it.copy(enableEntityCulling = v) } },
-            )
-            Text("Entity Culling (no commercial use, see THIRD_PARTY.md)")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { model.saveSettings() }) { Text("Save") }
-            notice?.let { Text(it) }
-        }
     }
 }
