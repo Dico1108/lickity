@@ -107,7 +107,7 @@ object LocalMods {
                     .toList()
                 if (candidates.isEmpty()) {
                     return Result.Refused(
-                        "That zip has no mod .jar files. Import a CurseForge modpack on the Modpacks tab. Other modpack archives " +
+                        "That zip has no mod .jar files. To import a CurseForge modpack, choose Add a modpack. Other modpack archives " +
                             "(.mrpack) usually list mods to download; download the individual .jar files.",
                     )
                 }
@@ -215,7 +215,7 @@ object LocalMods {
         val other = found.firstOrNull()
             ?: return "That jar is not a ${loader.displayName} mod (it has no ${loader.modMetadata})."
         return "That is a ${other.displayName} mod, and ${loader.displayName} is selected. Get the mod's ${loader.displayName} " +
-            "version, or change the mod loader on the Play tab."
+            "version, or choose Lickity for ${other.displayName} in the list."
     }
 
     /** The loaders [jar] says it is for. Some mods ship one jar for both. */

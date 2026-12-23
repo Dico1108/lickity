@@ -64,10 +64,10 @@ These steps are for the Fabric pack in `pack/`. The NeoForge pack is in `pack-ne
 ## Launcher (in development)
 
 The launcher in `launcher/` installs Minecraft 1.21.1, Fabric 0.20.1 or NeoForge 21.1.268, and the
-pack's mods, then starts the game. Choose the mod loader on the Play tab. See [docs/NEOFORGE.md](docs/NEOFORGE.md) for
+pack's mods, then starts the game. Choose the mod loader in the list on the left. See [docs/NEOFORGE.md](docs/NEOFORGE.md) for
 how NeoForge is installed. Building it needs JDK 21.
 
-It can also import CurseForge modpacks that you choose, on the Modpacks tab. See [docs/MODPACKS.md](docs/MODPACKS.md).
+It can also import CurseForge modpacks that you choose, with **Add a modpack**. See [docs/MODPACKS.md](docs/MODPACKS.md).
 
 ```powershell
 cd launcher

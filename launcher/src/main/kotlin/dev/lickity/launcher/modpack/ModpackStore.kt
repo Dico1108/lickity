@@ -22,7 +22,7 @@ data class PackFile(
     val project: Long? = null,
     /**
      * False for a file from a CurseForge app folder that may be the player's own, such as a mod they added there. An update
-     * from a zip never removes it, and the Mods tab may change it.
+     * from a zip never removes it, and the player may change it in the list of mods.
      */
     val fromPack: Boolean = true,
 ) {
@@ -53,7 +53,7 @@ data class InstalledPack(
 ) {
     val label: String get() = if (version.isBlank()) name else "$name $version"
 
-    /** The jars that belong to the pack, which the Mods tab does not change. Optional mods are the player's choice. */
+    /** The jars that belong to the pack, which the list of mods does not change. Optional mods are the player's choice. */
     fun managedNames(): Set<String> = files.filter { !it.optional && it.fromPack }.mapNotNullTo(LinkedHashSet()) { it.modName }
 
     internal companion object {
