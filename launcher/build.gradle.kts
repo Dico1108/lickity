@@ -62,6 +62,8 @@ compose.desktop {
         mainClass = "dev.lickity.launcher.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            // jdeps does not always find java.net.http (HttpClient is used by net/Http.kt), so list it explicitly.
+            modules("java.net.http")
             packageName = "Lickity"
             description = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
             vendor = "Lickity contributors"
