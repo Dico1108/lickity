@@ -47,13 +47,25 @@ object MicrosoftAuth {
             "DeviceCode(user_code=$user_code, verification_uri=$verification_uri, expires_in=$expires_in, interval=$interval)"
     }
 
+    /**
+     * Microsoft's tokens after a sign-in. [refreshToken] lets the launcher sign in again later without the player approving.
+     * It is null if Microsoft did not return one. Neither token is ever printed.
+     */
+    class MsaTokens(val accessToken: String, val refreshToken: String?) {
+        override fun toString(): String = "MsaTokens(accessToken=<redacted>, refreshToken=${if (refreshToken == null) "none" else "<redacted>"})"
+    }
+
     /** A signed-in Minecraft account, ready to pass to the game. */
     data class Session(val username: String, val uuid: String, val accessToken: String) {
         /** Never print the token: this object can end up in logs or error text. */
         override fun toString(): String = "Session(username=$username, uuid=$uuid, accessToken=<redacted>)"
     }
 
-    class AuthException(message: String) : RuntimeException(message)
+    /**
+     * A failed sign-in step. [reauthRequired] is true when the saved sign-in has expired or was revoked, so the player must
+     * approve in the browser again and the saved sign-in should be removed.
+     */
+    class AuthException(message: String, val reauthRequired: Boolean = false) : RuntimeException(message)
 
     /** Step 1: ask Microsoft for a device code. The caller shows [DeviceCode.user_code] to the player. */
     fun startDeviceFlow(clientId: String): DeviceCode {
@@ -63,7 +75,7 @@ object MicrosoftAuth {
     }
 
     /** Step 2: poll until the player approves in the browser, or the code expires. */
-    fun pollForMicrosoftToken(clientId: String, code: DeviceCode): String {
+    fun pollForMicrosoftToken(clientId: String, code: DeviceCode): MsaTokens {
         val deadline = System.currentTimeMillis() + code.expires_in * 1000L
         var intervalMs = code.interval * 1000L
         while (System.currentTimeMillis() < deadline) {
@@ -77,9 +89,7 @@ object MicrosoftAuth {
                 ),
             )
             val body = parseResponseObject(resp.body, "waiting for approval")
-            if (resp.status in 200..299) {
-                return body.getValue("access_token").jsonPrimitive.content
-            }
+            if (resp.status in 200..299) return tokensFrom(body)
             when (val error = errorCodeOf(body)) {
                 "authorization_pending" -> Unit
                 "slow_down" -> intervalMs += 5_000L
@@ -90,6 +100,38 @@ object MicrosoftAuth {
         }
         throw AuthException("The sign-in code expired. Try again.")
     }
+
+    /**
+     * Gets new Microsoft tokens from the refresh token saved on this computer, without showing the player a sign-in page.
+     * Microsoft may return a new refresh token, which replaces the saved one.
+     */
+    fun refreshMicrosoftToken(clientId: String, refreshToken: String): MsaTokens {
+        val resp = Http.postForm(
+            TOKEN_URL,
+            mapOf(
+                "grant_type" to "refresh_token",
+                "client_id" to clientId,
+                "refresh_token" to refreshToken,
+                "scope" to SCOPE,
+            ),
+        )
+        val body = parseResponseObject(resp.body, "refreshing the saved sign-in")
+        if (resp.status in 200..299) return tokensFrom(body)
+        throw refreshFailure(resp.status, body)
+    }
+
+    /** Maps a failed refresh to an error. An expired or revoked sign-in needs the player again; other failures may pass. */
+    internal fun refreshFailure(status: Int, body: JsonObject): AuthException =
+        when (val error = errorCodeOf(body)) {
+            "invalid_grant", "interaction_required" -> AuthException("The saved sign-in has expired.", reauthRequired = true)
+            else -> AuthException(pollFailureMessage(status, error))
+        }
+
+    /** The tokens in a successful token response. A response without a refresh token still signs in, just not for later. */
+    internal fun tokensFrom(body: JsonObject): MsaTokens = MsaTokens(
+        accessToken = body.getValue("access_token").jsonPrimitive.content,
+        refreshToken = (body["refresh_token"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+    )
 
     /** Steps 3–6: exchange the Microsoft token for a Minecraft session. */
     fun completeSignIn(msaToken: String): Session {
