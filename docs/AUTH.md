@@ -41,10 +41,13 @@ azure.clientId=00000000-0000-0000-0000-000000000000
 
 ## Security notes
 
-- The launcher holds tokens **in memory only**, and it does not write them to disk, so you sign
-  in again each time you open the launcher. Persisting refresh tokens would need OS-backed
-  secure storage, which is not built yet. The game does receive the token on its command line,
-  see below.
+- The Minecraft session is held **in memory only**. On Windows the Microsoft refresh token is kept
+  in `signin.dpapi` in the data folder, encrypted with DPAPI for the current Windows account, so the
+  launcher can sign in again without the browser. Only that account can decrypt it, and it is useless
+  on another computer. Sign out and forget removes it. It does not protect against software already
+  running as that account. On macOS and Linux nothing is saved, and sign-in is asked for each time.
+  Microsoft returns a new refresh token with each refresh; the launcher saves the new one first. The
+  game does receive the Minecraft token on its command line, see below.
 - Sign-in requests go only to the Microsoft, Xbox, and Minecraft hosts listed above.
 
 ### Access-token exposure

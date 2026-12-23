@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import dev.lickity.launcher.auth.MicrosoftAuth
+import dev.lickity.launcher.auth.SecretVault
 import dev.lickity.launcher.config.AppPaths
 import dev.lickity.launcher.config.AzureConfig
 import dev.lickity.launcher.config.LauncherSettings
@@ -88,6 +89,9 @@ private const val OTHER_WINDOW_MESSAGE =
 /** Shown when another window is installing for the other mod loader. Both loaders share Java and Minecraft's files. */
 private const val OTHER_INSTALL_MESSAGE = "Another Lickity window is installing files. Wait until it finishes, then try again."
 
+/** The file that holds the saved sign-in, in the data folder. */
+private const val SAVED_SIGN_IN_FILE = "signin.dpapi"
+
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
 class LauncherModel(private val scope: CoroutineScope) {
     private val _status = MutableStateFlow("Sign in to start.")
@@ -102,6 +106,9 @@ class LauncherModel(private val scope: CoroutineScope) {
 
     private val _session = MutableStateFlow<MicrosoftAuth.Session?>(null)
     val session: StateFlow<MicrosoftAuth.Session?> = _session.asStateFlow()
+
+    /** The sign-in kept on this computer, encrypted for the current Windows account. Empty on other systems. */
+    private val vault: SecretVault = SecretVault.forThisSystem(AppPaths.dataDir.resolve(SAVED_SIGN_IN_FILE))
 
     private val _localMods = MutableStateFlow<List<LocalMods.Entry>>(emptyList())
     /** The mods in the game folder, pack and local, for the Mods tab. Reload with [refreshLocalMods]. */
@@ -140,6 +147,13 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
         // Crash reports from earlier sessions can hold an access token. Clean them once, off the UI thread.
         scope.launch(Dispatchers.IO) { ModLoader.entries.forEach { redactCrashReportsIfIdle(AppPaths.gameDir(it)) } }
+        // Signs in again from the sign-in saved on this computer, so the player does not approve in the browser each time.
+        AzureConfig.clientId()?.let { clientId ->
+            if (!_busy.value) {
+                _busy.value = true
+                signInFromSavedAccount(clientId)
+            }
+        }
     }
 
     /**
@@ -254,12 +268,22 @@ class LauncherModel(private val scope: CoroutineScope) {
                     runCatching { Desktop.getDesktop().browse(URI(code.verification_uri)) }
                 }
                 status("Waiting for you to approve in the browser...")
-                val msaToken = MicrosoftAuth.pollForMicrosoftToken(clientId, code)
+                val tokens = MicrosoftAuth.pollForMicrosoftToken(clientId, code)
                 _deviceInstructions.value = null
                 status("Signing in to Minecraft...")
-                val session = MicrosoftAuth.completeSignIn(msaToken)
+                val session = MicrosoftAuth.completeSignIn(tokens.accessToken)
                 _session.value = session
-                status("Signed in as ${session.username}.")
+                // Remembered only after the whole sign-in works, so a failed account is never saved.
+                val remembered = remember(tokens.refreshToken)
+                status(
+                    if (remembered) {
+                        "Signed in as ${session.username}. This computer remembers the sign-in, so you won't need to approve " +
+                            "in the browser next time. Sign out to forget it."
+                    } else {
+                        "Signed in as ${session.username}. This computer could not remember the sign-in, so you will need " +
+                            "to approve in the browser next time."
+                    },
+                )
             } catch (e: Exception) {
                 _deviceInstructions.value = null
                 Diagnostics.record("sign in", e)
@@ -268,6 +292,70 @@ class LauncherModel(private val scope: CoroutineScope) {
                 _busy.value = false
             }
         }
+    }
+
+    /** Saves the refresh token for the next start. A failure is logged and does not undo the sign-in. */
+    private fun remember(refreshToken: String?): Boolean {
+        if (refreshToken == null) return false
+        return try {
+            vault.save(refreshToken)
+            true
+        } catch (e: Exception) {
+            Diagnostics.record("remember sign-in", e)
+            false
+        }
+    }
+
+    /**
+     * Signs in from the saved refresh token. The caller has set [_busy]. An expired sign-in is removed, and the player is
+     * asked to sign in again. Any other failure keeps the saved sign-in, so a later start can try again.
+     */
+    private fun signInFromSavedAccount(clientId: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val saved = readSavedAccount() ?: return@launch
+                status("Signing in from the sign-in saved on this computer...")
+                val tokens = MicrosoftAuth.refreshMicrosoftToken(clientId, saved)
+                // Microsoft may replace the refresh token, and the old one can stop working, so the new one is stored first.
+                tokens.refreshToken?.let { vault.save(it) }
+                status("Signing in to Minecraft...")
+                val session = MicrosoftAuth.completeSignIn(tokens.accessToken)
+                _session.value = session
+                status("Signed in as ${session.username}, from the sign-in saved on this computer.")
+            } catch (e: MicrosoftAuth.AuthException) {
+                if (e.reauthRequired) {
+                    forgetSavedAccount()
+                    status("The sign-in saved on this computer has expired. Sign in with Microsoft again.")
+                } else {
+                    Diagnostics.record("sign in from saved account", e)
+                    status("Could not sign in from the saved sign-in: ${friendly(e)}")
+                }
+            } catch (e: Exception) {
+                Diagnostics.record("sign in from saved account", e)
+                status("Could not sign in from the saved sign-in: ${friendly(e)}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** The saved refresh token, or null if there is none. A saved sign-in that cannot be decrypted is removed. */
+    private fun readSavedAccount(): String? = try {
+        vault.load()
+    } catch (e: IOException) {
+        Diagnostics.record("read saved sign-in", e)
+        forgetSavedAccount()
+        status("The sign-in saved on this computer could not be read, so it was removed. Sign in with Microsoft.")
+        null
+    }
+
+    /** Removes the saved sign-in. Returns false if the file could not be removed, which the caller reports. */
+    private fun forgetSavedAccount(): Boolean = try {
+        vault.clear()
+        true
+    } catch (e: Exception) {
+        Diagnostics.record("forget saved sign-in", e)
+        false
     }
 
     /** Only Microsoft's own pages are opened from the device-code response. */
@@ -316,12 +404,16 @@ class LauncherModel(private val scope: CoroutineScope) {
         }
     }
 
-    /** Forgets the signed-in account. The next sign-in starts from the Microsoft prompt again. */
+    /** Signs out and removes the sign-in saved on this computer. The next sign-in asks for approval in the browser again. */
     fun signOut() {
         if (_busy.value) return
         _session.value = null
         _deviceInstructions.value = null
-        status("Signed out.")
+        if (forgetSavedAccount()) {
+            status("Signed out. The sign-in saved on this computer has been removed.")
+        } else {
+            status("Signed out, but the saved sign-in could not be removed. Delete signin.dpapi in the Lickity data folder.")
+        }
     }
 
     /** Reloads the list of mods in the game folder for the Mods tab. */
@@ -541,7 +633,7 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                                 onClick = { model.play() },
                                 enabled = !busy && !gameRunning && modsInstalled,
                             ) { Text("Play") }
-                            OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out") }
+                            OutlinedButton(onClick = { model.signOut() }, enabled = !busy) { Text("Sign out and forget") }
                         }
                     }
                     Text("Activity", fontSize = 14.sp)

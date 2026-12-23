@@ -60,6 +60,7 @@ Run the tests with `./gradlew test`.
 | `runtime/` | Temurin Java 21 |
 | `logs/` | Game output, one file per launch |
 | `settings.json` | Your settings (no secrets) |
+| `signin.dpapi` | Windows only: the saved Microsoft sign-in, encrypted for your account. Delete it, or use Sign out and forget, to remove it. |
 | `.lickity-verified` | Records of game files already checked, so later starts can skip hashing them. Delete it to check those files again. The Java runtime and the natives have their own completion markers and are not covered. |
 
 ## Updating the pack
@@ -74,7 +75,7 @@ python tools/export_launcher_pack.py
 
 ## Known limits
 
-- Sign-in tokens are kept in memory. You sign in again each time you open the launcher.
+- On Windows, the Microsoft refresh token is kept in `signin.dpapi` in the data folder, encrypted with your Windows account (DPAPI). Only that account can decrypt it, and it stops working on another computer. Sign out and forget removes it. The Minecraft session is not saved, so each start asks Microsoft for a new one. On macOS and Linux nothing is saved, so you approve in the browser each time.
 - The game receives the sign-in token on its command line. The launcher leaves out the JVM options it knows would write
   that command line to a file or to the output, but it does not filter options set in environment variables, such as
   `JDK_JAVA_OPTIONS`. See [docs/JVM_FLAGS.md](../docs/JVM_FLAGS.md).
