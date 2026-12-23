@@ -332,9 +332,10 @@ fun deleteStaleStaging(parent: Path, prefix: String) {
  * Lists [root] and everything under it. A folder is entered only if it really is where its name places it, so a
  * junction or symbolic link is listed but never entered, and nothing outside [root] is listed through it. An entry that
  * disappears during the listing (another launcher window is removing the same folder) is still listed, and deleting it
- * again does nothing. Any other failure is thrown as it happened.
+ * again does nothing. Any other failure is thrown as it happened. A folder that [enter] refuses is listed and not entered.
+ * [onLink] is told about each junction and symbolic link.
  */
-private fun listTree(root: Path): List<Path> {
+internal fun listTree(root: Path, enter: (Path) -> Boolean = { true }, onLink: (Path) -> Unit = {}): List<Path> {
     val start = root.toAbsolutePath().normalize()
     val found = ArrayList<Path>()
     // The real location of each folder that has been entered. A child folder must be where its name says, under it.
@@ -343,6 +344,7 @@ private fun listTree(root: Path): List<Path> {
         override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
             // add, not +=: a Path is also an Iterable of its names, and += would pick that overload.
             found.add(dir)
+            if (!enter(dir)) return FileVisitResult.SKIP_SUBTREE
             val entered = try {
                 val real = dir.toRealPath()
                 val parentReal = if (dir == start) dir.parent?.toRealPath() else realLocations[dir.parent]
@@ -351,13 +353,17 @@ private fun listTree(root: Path): List<Path> {
                 // The folder vanished during the walk, or it is a junction whose target is gone. Its link is still listed.
                 null
             }
-            if (entered == null) return FileVisitResult.SKIP_SUBTREE
+            if (entered == null) {
+                onLink(dir)
+                return FileVisitResult.SKIP_SUBTREE
+            }
             realLocations[dir] = entered
             return FileVisitResult.CONTINUE
         }
 
         override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
             found.add(file)
+            if (attrs.isSymbolicLink) onLink(file)
             return FileVisitResult.CONTINUE
         }
 

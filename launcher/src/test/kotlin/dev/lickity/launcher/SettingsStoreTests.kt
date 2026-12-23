@@ -64,6 +64,16 @@ class SettingsStoreTests {
     }
 
     @Test
+    fun theChosenModpackIsSavedAndClearedWithTheLoader() {
+        val file = tempDir().resolve("settings.json")
+        SettingsStore.save(LauncherSettings(maxMemoryMb = 9000), file)
+        SettingsStore.saveLoader(ModLoader.FABRIC, file, modpack = "atm10")
+        assertEquals(LauncherSettings(maxMemoryMb = 9000, modpack = "atm10"), SettingsStore.load(file))
+        SettingsStore.saveLoader(ModLoader.FABRIC, file)
+        assertNull(SettingsStore.load(file).modpack)
+    }
+
+    @Test
     fun savingTheLoaderNeverReplacesAFileThatCannotBeRead() {
         val file = tempDir().resolve("settings.json")
         // Not valid UTF-8, so reading it fails with an IOException on every system.

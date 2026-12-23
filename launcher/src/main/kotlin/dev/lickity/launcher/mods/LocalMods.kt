@@ -1,7 +1,7 @@
 package dev.lickity.launcher.mods
 
-import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.io.isRegularFileChecked
+import dev.lickity.launcher.modpack.PackPaths
 import dev.lickity.launcher.pack.ModLoader
 import java.io.IOException
 import java.io.InputStream
@@ -55,9 +55,7 @@ object LocalMods {
     fun add(source: Path, modsDir: Path, managedNames: Set<String>, loader: ModLoader): Result {
         val name = source.fileName?.toString() ?: return Result.Refused("That file has no name.")
         if (!name.endsWith(".jar")) return Result.Refused("Choose a .jar file.")
-        if (!GameInstaller.isSafeJarName(name)) {
-            return Result.Refused("The file name can use only letters, numbers, dots, dashes, underscores and plus signs.")
-        }
+        if (!isSafeModName(name)) return Result.Refused("That file name has characters that cannot be used in a mods folder.")
         if (name in managedNames) return Result.Refused("A pack mod already uses the name $name.")
         if (!isRegularFileChecked(source)) return Result.Refused("Choose a regular file, not a folder or link.")
         if (Files.size(source) > MAX_JAR_BYTES) return Result.Refused("That jar is larger than 256 MB.")
@@ -109,13 +107,18 @@ object LocalMods {
                     .toList()
                 if (candidates.isEmpty()) {
                     return Result.Refused(
-                        "That zip has no mod .jar files. Modpack archives (.mrpack, CurseForge zips) usually list mods " +
-                            "to download instead of including them; download the individual .jar files.",
+                        "That zip has no mod .jar files. Import a CurseForge modpack on the Modpacks tab. Other modpack archives " +
+                            "(.mrpack) usually list mods to download; download the individual .jar files.",
                     )
                 }
                 for (entryName in candidates) {
                     // The entry name is never used as a path; only the bare file name is, and add() checks it.
                     val baseName = entryName.substringAfterLast('/')
+                    // Checked before unpacking too: on Windows a name with a backslash could lead out of the work folder.
+                    if (!PackPaths.isSafeName(baseName)) {
+                        skipped += "$baseName (its name cannot be used)"
+                        continue
+                    }
                     val extracted = work.resolve(baseName)
                     try {
                         val entry = zip.getEntry(entryName)
@@ -190,10 +193,13 @@ object LocalMods {
         return Result.Done("Removed ${fileName.removeSuffix(DISABLED_SUFFIX)}.")
     }
 
+    /** Mods from CurseForge often have spaces, brackets, or apostrophes in their names, so those are allowed. */
+    private fun isSafeModName(name: String): Boolean = name.endsWith(".jar") && PackPaths.isSafeName(name)
+
     /** Only names that [list] could return are touched: a bare jar name, not a pack mod. */
     private fun checkLocal(fileName: String, managedNames: Set<String>): Result.Refused? {
         val jarName = fileName.removeSuffix(DISABLED_SUFFIX)
-        if (!GameInstaller.isSafeJarName(jarName)) return Result.Refused("That is not a mod file name.")
+        if (!isSafeModName(jarName)) return Result.Refused("That is not a mod file name.")
         if (jarName in managedNames) return Result.Refused("$jarName comes from the pack and cannot be changed here.")
         return null
     }

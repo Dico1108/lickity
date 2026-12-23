@@ -6,6 +6,7 @@ import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.install.InstalledGame
 import dev.lickity.launcher.io.isRegularFileChecked
 import dev.lickity.launcher.io.writeAtomic
+import dev.lickity.launcher.modpack.CurseForgeApi
 import dev.lickity.launcher.mojang.Rules
 import java.io.BufferedReader
 import java.io.IOException
@@ -59,6 +60,9 @@ object GameLauncher {
 
     /** A crash minidump of the whole process memory, as in hs_err_pid*.mdmp. It cannot be redacted, so it is deleted. */
     private val CRASH_DUMP_NAME = Regex("""^hs_err_pid\d+\.mdmp$""")
+
+    /** A report is read whole to clean it. One larger than this is deleted, like a minidump, so it cannot fill the memory. */
+    private const val MAX_REPORT_BYTES = 64L * 1024 * 1024
 
     /** The access token as it follows `--accessToken` in the command line that a crash report prints. */
     private val ACCESS_TOKEN_ARG = Regex("""(--accessToken\s+)\S+""")
@@ -126,7 +130,10 @@ object GameLauncher {
         val logFile = Files.createTempFile(AppPaths.logsDir, "game-$stamp-", ".log")
         val log = Files.newBufferedWriter(logFile, StandardCharsets.UTF_8)
         val process = try {
-            ProcessBuilder(command).directory(gameDir.toFile()).redirectErrorStream(true).start()
+            val builder = ProcessBuilder(command).directory(gameDir.toFile()).redirectErrorStream(true)
+            // Mods can read the environment, and the player's CurseForge key is only for CurseForge.
+            CurseForgeApi.removeKeyFrom(builder.environment())
+            builder.start()
         } catch (e: IOException) {
             log.close()
             Files.deleteIfExists(logFile)
@@ -243,7 +250,8 @@ object GameLauncher {
 
     /**
      * Removes access tokens from the crash reports and replay logs directly inside [gameDir], and deletes the crash
-     * minidumps there, because a minidump holds the whole process memory and cannot be redacted. Subfolders and other
+     * minidumps there, because a minidump holds the whole process memory and cannot be redacted. A report over
+     * [MAX_REPORT_BYTES] is deleted too, because it is too large to clean. Subfolders and other
      * files are left alone. A file that cannot be read, written, or deleted is skipped.
      */
     fun redactCrashReports(gameDir: Path) {
@@ -264,6 +272,10 @@ object GameLauncher {
             }
             if (!CRASH_REPORT_NAME.matches(name)) continue
             try {
+                if (Files.size(file) > MAX_REPORT_BYTES) {
+                    Files.deleteIfExists(file)
+                    continue
+                }
                 // ISO-8859-1 maps every byte to one char, so the bytes around the token are written back unchanged.
                 val original = String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1)
                 val redacted = redactAccessTokens(original)

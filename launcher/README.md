@@ -24,7 +24,9 @@ Desktop launcher for Lickity. Kotlin and Compose Multiplatform for Windows, macO
 3. **Installs the pack's mods** from [pack.json](src/main/resources/pack.json) (Fabric) or
    [pack-neoforge.json](src/main/resources/pack-neoforge.json) (NeoForge). Optional mods
    (Sodium, Entity Culling) are installed only if you turn them on in Settings.
-4. **Launches** the game with the JVM flags from [docs/JVM_FLAGS.md](../docs/JVM_FLAGS.md) and
+4. **Imports CurseForge modpacks** that you choose, each into its own game folder. See
+   [docs/MODPACKS.md](../docs/MODPACKS.md).
+5. **Launches** the game with the JVM flags from [docs/JVM_FLAGS.md](../docs/JVM_FLAGS.md) and
    the memory setting you choose. Only one Lickity window at a time can prepare, start, or change
    the mods in a game folder, and only one can install files at a time. A second window reports that another window is busy. Lickity also
    refuses to start a second copy while one is running, including one that another window started.
@@ -57,10 +59,12 @@ Run the tests with `./gradlew test`.
 | `minecraft/` | Client jar, libraries, natives, assets (shared Mojang content) |
 | `instances/1.21.1/` | Fabric game directory: mods, saves, and config |
 | `instances/1.21.1-neoforge/` | The same for NeoForge |
+| `instances/modpacks/<pack>/` | The same for each imported CurseForge modpack |
 | `runtime/` | Temurin Java 21 |
 | `logs/` | Game output, one file per launch |
 | `settings.json` | Your settings (no secrets) |
 | `signin.dpapi` | Windows only: the saved Microsoft sign-in, encrypted for your account. Delete it, or use Sign out and forget, to remove it. |
+| `curseforge.dpapi` | Windows only: your CurseForge API key, if you saved one, encrypted for your account. |
 | `.lickity-verified` | Records of game files already checked, so later starts can skip hashing them. Delete it to check those files again. The Java runtime and the natives have their own completion markers and are not covered. |
 
 ## Updating the pack

@@ -8,11 +8,12 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
- * Keeps one secret on this computer, the Microsoft refresh token, so the player does not approve sign-in again on each start.
+ * Keeps one secret on this computer: the Microsoft refresh token, so the player does not approve sign-in again on each
+ * start, or the player's CurseForge API key.
  *
  * On Windows the secret is encrypted with DPAPI for the current Windows account, so the file cannot be read on another
  * computer or by another account. It does not protect against software already running as that same account. Other
- * systems keep nothing, and sign-in is asked for each time, as before.
+ * systems keep nothing, so the player is asked each time.
  */
 interface SecretVault {
     /** Replaces the stored secret. Throws IOException if it cannot be stored. */
@@ -25,15 +26,15 @@ interface SecretVault {
     fun clear()
 
     companion object {
-        /** The vault for this system, stored in [file] when the system can encrypt it. */
-        fun forThisSystem(file: Path): SecretVault =
-            if (System.getProperty("os.name").startsWith("Windows")) DpapiVault(file) else Unavailable
+        /** The vault for this system, stored in [file] when the system can encrypt it. Errors call the secret [name]. */
+        fun forThisSystem(file: Path, name: String = "saved sign-in"): SecretVault =
+            if (System.getProperty("os.name").startsWith("Windows")) DpapiVault(file, name) else Unavailable
     }
 
     /** Used on systems with no vault: nothing is remembered. */
     object Unavailable : SecretVault {
         override fun save(secret: String) {
-            throw IOException("Remembering a sign-in is not available on this system")
+            throw IOException("Remembering a secret is not available on this system")
         }
 
         override fun load(): String? = null
@@ -47,7 +48,7 @@ interface SecretVault {
  * result go through the process's standard input and output, never the command line, so they do not appear in the
  * process list. The stored file holds only the encrypted bytes, in base64.
  */
-internal class DpapiVault(private val file: Path) : SecretVault {
+internal class DpapiVault(private val file: Path, private val name: String) : SecretVault {
     override fun save(secret: String) {
         val input = Base64.getEncoder().encodeToString(secret.toByteArray(Charsets.UTF_8))
         val encrypted = run(PROTECT, input, "save")
@@ -73,11 +74,11 @@ internal class DpapiVault(private val file: Path) : SecretVault {
         process.outputStream.use { it.write(input.toByteArray(Charsets.UTF_8)) }
         if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            throw IOException("Windows did not $action the saved sign-in in time")
+            throw IOException("Windows did not $action the $name in time")
         }
         val output = process.inputStream.readBytes().toString(Charsets.UTF_8).trim()
         if (process.exitValue() != 0 || output.isEmpty()) {
-            throw IOException("Windows could not $action the saved sign-in")
+            throw IOException("Windows could not $action the $name")
         }
         return output
     }
