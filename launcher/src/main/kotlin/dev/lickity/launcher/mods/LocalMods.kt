@@ -2,12 +2,13 @@ package dev.lickity.launcher.mods
 
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.io.isRegularFileChecked
+import dev.lickity.launcher.pack.ModLoader
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.util.zip.ZipException
+import java.util.jar.Manifest
 import java.util.zip.ZipFile
 
 /**
@@ -49,9 +50,9 @@ object LocalMods {
 
     /**
      * Copies [source] into [modsDir] as a new local mod. It is refused unless it is a plain .jar file of a reasonable size,
-     * a Fabric mod (it has fabric.mod.json), and does not reuse the name of a pack mod or another local mod.
+     * a mod for [loader], and does not reuse the name of a pack mod or another local mod.
      */
-    fun add(source: Path, modsDir: Path, managedNames: Set<String>): Result {
+    fun add(source: Path, modsDir: Path, managedNames: Set<String>, loader: ModLoader): Result {
         val name = source.fileName?.toString() ?: return Result.Refused("That file has no name.")
         if (!name.endsWith(".jar")) return Result.Refused("Choose a .jar file.")
         if (!GameInstaller.isSafeJarName(name)) {
@@ -60,7 +61,7 @@ object LocalMods {
         if (name in managedNames) return Result.Refused("A pack mod already uses the name $name.")
         if (!isRegularFileChecked(source)) return Result.Refused("Choose a regular file, not a folder or link.")
         if (Files.size(source) > MAX_JAR_BYTES) return Result.Refused("That jar is larger than 256 MB.")
-        if (!isFabricMod(source)) return Result.Refused("That jar is not a Fabric mod (it has no fabric.mod.json).")
+        wrongLoader(source, loader)?.let { return Result.Refused(it) }
 
         Files.createDirectories(modsDir)
         val target = modsDir.resolve(name)
@@ -80,17 +81,21 @@ object LocalMods {
     }
 
     /** Adds a .jar directly, or every mod jar inside a .zip. */
-    fun addFile(source: Path, modsDir: Path, managedNames: Set<String>): Result {
+    fun addFile(source: Path, modsDir: Path, managedNames: Set<String>, loader: ModLoader): Result {
         val name = source.fileName?.toString() ?: return Result.Refused("That file has no name.")
-        return if (name.endsWith(".zip", ignoreCase = true)) addFromArchive(source, modsDir, managedNames) else add(source, modsDir, managedNames)
+        return if (name.endsWith(".zip", ignoreCase = true)) {
+            addFromArchive(source, modsDir, managedNames, loader)
+        } else {
+            add(source, modsDir, managedNames, loader)
+        }
     }
 
     /**
      * Adds the mod jars inside a .zip. Only jars at the top of the archive or directly in mods/ are considered; each one
-     * goes through [add], so the same checks apply (Fabric mod, safe name, no overwriting). Other files are ignored.
+     * goes through [add], so the same checks apply (right loader, safe name, no overwriting). Other files are ignored.
      * Modpack archives that only list mods to download contain no jars and are refused with an explanation.
      */
-    private fun addFromArchive(source: Path, modsDir: Path, managedNames: Set<String>): Result {
+    private fun addFromArchive(source: Path, modsDir: Path, managedNames: Set<String>, loader: ModLoader): Result {
         if (!isRegularFileChecked(source)) return Result.Refused("Choose a regular file, not a folder or link.")
         if (Files.size(source) > MAX_ARCHIVE_BYTES) return Result.Refused("That zip is larger than 512 MB.")
         val work = Files.createTempDirectory("lickity-import-")
@@ -115,7 +120,7 @@ object LocalMods {
                     try {
                         val entry = zip.getEntry(entryName)
                         zip.getInputStream(entry).use { copyLimited(it, extracted, MAX_JAR_BYTES) }
-                        when (val result = add(extracted, modsDir, managedNames)) {
+                        when (val result = add(extracted, modsDir, managedNames, loader)) {
                             is Result.Done -> added += baseName
                             is Result.Refused -> skipped += "$baseName (${result.reason})"
                         }
@@ -193,11 +198,36 @@ object LocalMods {
         return null
     }
 
-    private fun isFabricMod(jar: Path): Boolean = try {
-        ZipFile(jar.toFile()).use { zip -> zip.getEntry("fabric.mod.json") != null }
-    } catch (ignored: ZipException) {
-        false
-    } catch (ignored: IOException) {
-        false
+    /** Why [jar] cannot be used with [loader], or null if it can. */
+    private fun wrongLoader(jar: Path, loader: ModLoader): String? {
+        val found = try {
+            ZipFile(jar.toFile()).use(::loadersOf)
+        } catch (ignored: IOException) {
+            return "That jar could not be read. Download it again."
+        }
+        if (loader in found) return null
+        val other = found.firstOrNull()
+            ?: return "That jar is not a ${loader.displayName} mod (it has no ${loader.modMetadata})."
+        return "That is a ${other.displayName} mod, and ${loader.displayName} is selected. Get the mod's ${loader.displayName} " +
+            "version, or change the mod loader on the Play tab."
+    }
+
+    /** The loaders [jar] says it is for. Some mods ship one jar for both. */
+    private fun loadersOf(jar: ZipFile): Set<ModLoader> {
+        val found = ModLoader.entries.filterTo(LinkedHashSet()) { jar.getEntry(it.modMetadata) != null }
+        // NeoForge also loads library jars that have no mod metadata and are marked in the manifest instead.
+        if (ModLoader.NEOFORGE !in found && isMarkedForNeoForge(jar)) found += ModLoader.NEOFORGE
+        return found
+    }
+
+    /** A manifest that Java cannot parse carries no usable mark. The jar can still be a mod, so that is not an error. */
+    private fun isMarkedForNeoForge(jar: ZipFile): Boolean {
+        val entry = jar.getEntry("META-INF/MANIFEST.MF") ?: return false
+        val manifest = try {
+            jar.getInputStream(entry).use { Manifest(it) }
+        } catch (ignored: IOException) {
+            return false
+        }
+        return manifest.mainAttributes.getValue("FMLModType") != null
     }
 }

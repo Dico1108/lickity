@@ -12,6 +12,9 @@ import java.util.Set;
  *
  * <p>Core and vanilla mixins always apply. Mixins under {@code com.lickity.core.compat} are
  * decided by {@link CompatRegistry}, which checks the mod ID, version range, and config toggle.
+ *
+ * <p>Shared by the Fabric and NeoForge builds. It runs before any mod is constructed, so nothing it
+ * calls may use Minecraft classes or loader state that is set up later.
  */
 public final class LickityMixinPlugin implements IMixinConfigPlugin {
     @Override

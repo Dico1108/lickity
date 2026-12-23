@@ -1,6 +1,7 @@
 # Lickity Core (core-mod)
 
 Companion Fabric mod for the Lickity client. Client-side only. Minecraft 1.21.1, Fabric Loader 0.20.1.
+The NeoForge version is a separate build in [`../core-mod-neoforge/`](../core-mod-neoforge/README.md).
 
 ## Features
 
@@ -24,10 +25,20 @@ Requires JDK 21.
 
 The remapped jar is written to `build/libs/`.
 
+## Source folders
+
+- `src/main/java`: Fabric and Minecraft code (Yarn names).
+- `src/shared/java`: settings, compat registry and mixin plugin. Both builds compile this folder, so it
+  must not use Minecraft or loader classes. It reaches the loader through
+  `com.lickity.core.platform.Platform`, which each build provides for itself.
+- `src/main/resources`: the NeoForge build also takes the language file and both mixin configs from here.
+  A mixin listed in them must exist in both builds under the same class name, or the build without it
+  fails to start.
+
 ## Mixin gating
 
 `LickityMixinPlugin` applies any mixin in `com.lickity.core.compat.<modid>.*` only when a mod
-with ID `<modid>` is loaded. Per-mod patches use this mechanism. Core mixins always apply.
+with ID `<modid>` is loaded in the version range registered in `CompatRegistry`. Per-mod patches use this mechanism. Core mixins always apply.
 
 ## Not yet done
 

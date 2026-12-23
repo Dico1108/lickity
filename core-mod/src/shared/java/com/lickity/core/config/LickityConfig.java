@@ -1,8 +1,8 @@
 package com.lickity.core.config;
 
+import com.lickity.core.platform.Platform;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,11 +20,13 @@ import java.nio.file.StandardCopyOption;
  * The performance caps and the compat-patch switch default to vanilla behavior. The HUD (FPS and ping)
  * is on by default, and coordinates are off by default. Values of 0 mean "unlimited" for the two
  * performance caps.
+ *
+ * Shared by the Fabric and NeoForge builds. The loader is reached only through Platform.
  */
 public final class LickityConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger("lickity-core");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("lickity.json");
+    private static final Path FILE = Platform.configDir().resolve("lickity.json");
     /** Null until the first get() or load(). Volatile so get() can read it without taking the lock. */
     private static volatile LickityConfig instance;
     /**

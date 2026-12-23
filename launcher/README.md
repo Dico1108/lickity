@@ -5,11 +5,13 @@ Desktop launcher for Lickity. Kotlin and Compose Multiplatform for Windows, macO
 ## What it does
 
 1. **Signs in** with your Microsoft account (device-code flow). See [docs/AUTH.md](../docs/AUTH.md).
-2. **Installs** Minecraft 1.21.1, Fabric Loader 0.20.1, and a Java 21 runtime (Temurin, from
+2. **Installs** Minecraft 1.21.1, Fabric Loader 0.20.1 or NeoForge 21.1.268, and a Java 21 runtime (Temurin, from
    Adoptium). Each game and runtime file is checked against a hash before it is used. The hashes
    come from the Mojang version manifest and version files, the Adoptium lookup, the Fabric profile,
    and the launcher's pack list (for the mods). Two Fabric libraries whose profile entries give no
-   hash are checked against hashes built into the launcher. The version manifest, the Adoptium lookup,
+   hash are checked against hashes built into the launcher. So is the NeoForge installer, which lists the hashes of
+   NeoForge's own files. The first NeoForge start also builds its patched game files, which takes about a minute (see
+   [docs/NEOFORGE.md](../docs/NEOFORGE.md)). The version manifest, the Adoptium lookup,
    and the Fabric profile are fetched over HTTPS and have no hash of their own. Files verified earlier
    are checked by size and modification time on later starts instead of being hashed again. The Java
    runtime, the native libraries, and the Fabric profile are flushed to disk before they are used or
@@ -19,11 +21,12 @@ Desktop launcher for Lickity. Kotlin and Compose Multiplatform for Windows, macO
    delete `.lickity-verified` in `%APPDATA%\Lickity\` (Windows). The Java runtime and the native
    libraries are trusted by their own completion markers, so that file does not cover them. Delete
    `runtime\` or `minecraft\natives\` to have either one installed again.
-3. **Installs the pack's mods** from [pack.json](src/main/resources/pack.json). Optional mods
+3. **Installs the pack's mods** from [pack.json](src/main/resources/pack.json) (Fabric) or
+   [pack-neoforge.json](src/main/resources/pack-neoforge.json) (NeoForge). Optional mods
    (Sodium, Entity Culling) are installed only if you turn them on in Settings.
 4. **Launches** the game with the JVM flags from [docs/JVM_FLAGS.md](../docs/JVM_FLAGS.md) and
    the memory setting you choose. Only one Lickity window at a time can prepare, start, or change
-   the mods in a game folder. A second window reports that another window is busy. Lickity also
+   the mods in a game folder, and only one can install files at a time. A second window reports that another window is busy. Lickity also
    refuses to start a second copy while one is running, including one that another window started.
 
 ## Run it from source
@@ -52,7 +55,8 @@ Run the tests with `./gradlew test`.
 |------|----------|
 | `%APPDATA%\Lickity\` (Windows) | Everything below |
 | `minecraft/` | Client jar, libraries, natives, assets (shared Mojang content) |
-| `instances/1.21.1/` | Game directory, mods, saves, and config |
+| `instances/1.21.1/` | Fabric game directory: mods, saves, and config |
+| `instances/1.21.1-neoforge/` | The same for NeoForge |
 | `runtime/` | Temurin Java 21 |
 | `logs/` | Game output, one file per launch |
 | `settings.json` | Your settings (no secrets) |
@@ -60,13 +64,13 @@ Run the tests with `./gradlew test`.
 
 ## Updating the pack
 
-The launcher's mod list is generated from the packwiz pack. After changing anything in `pack/`:
+The launcher's mod list is generated from the packwiz packs. After changing anything in `pack/` or `pack-neoforge/`:
 
 ```powershell
 python tools/export_launcher_pack.py
 ```
 
-`python tools/check_pack.py` fails if `pack.json` is out of date.
+`python tools/check_pack.py` fails if `pack.json` or `pack-neoforge.json` is out of date.
 
 ## Known limits
 
@@ -76,9 +80,8 @@ python tools/export_launcher_pack.py
   `JDK_JAVA_OPTIONS`. See [docs/JVM_FLAGS.md](../docs/JVM_FLAGS.md).
 - Sign-in needs an Azure client ID that Mojang has approved for Minecraft services. See
   docs/AUTH.md.
-- The game has not been launched end to end in this environment. The installer and command
-  builder are unit-tested, and the metadata formats were checked against live Mojang data, but
-  a real sign-in and launch still needs to be tested on a machine with a valid client ID.
+- The game has not been started with a real sign-in yet. With a placeholder account in Minecraft's demo mode, both
+  loaders were installed and started to the title screen on Windows.
 - Packaging (`./gradlew packageMsi`, `packageDmg`, `packageDeb`) is configured but not run.
 - If the Lickity window is force-closed in the moment between Minecraft starting and Lickity recording it, a second
   window cannot see the game and can start another copy. Keep one window open while Minecraft runs.

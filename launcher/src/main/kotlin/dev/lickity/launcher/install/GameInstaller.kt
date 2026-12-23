@@ -12,6 +12,7 @@ import dev.lickity.launcher.io.writeAtomic
 import dev.lickity.launcher.mojang.AssetIndex
 import dev.lickity.launcher.mojang.FabricProfile
 import dev.lickity.launcher.mojang.Library
+import dev.lickity.launcher.mojang.LoaderProfile
 import dev.lickity.launcher.mojang.Rules
 import dev.lickity.launcher.mojang.VersionEntry
 import dev.lickity.launcher.mojang.VersionJson
@@ -20,6 +21,7 @@ import dev.lickity.launcher.net.ExpectedHash
 import dev.lickity.launcher.net.HashAlgo
 import dev.lickity.launcher.net.Hashing
 import dev.lickity.launcher.net.Http
+import dev.lickity.launcher.pack.ModLoader
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.pack.PackMod
 import kotlinx.serialization.SerializationException
@@ -30,16 +32,14 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 /** Everything the launcher needs to start the game, with every file verified. */
 data class InstalledGame(
     val vanilla: VersionJson,
-    val fabric: FabricProfile,
+    val loader: LoaderProfile,
     val classpath: List<Path>,
+    val librariesDir: Path,
     val natives: Path,
     val assetsDir: Path,
     val gameDir: Path,
@@ -53,11 +53,12 @@ internal fun isUsableFabricProfile(profile: FabricProfile, minecraftVersion: Str
     profile.inheritsFrom == minecraftVersion && profile.mainClass.isNotBlank() && profile.libraries.isNotEmpty()
 
 /**
- * Installs Minecraft, Fabric, and the pack mods. Every file is checked against a hash from a trusted source
+ * Installs Minecraft, the pack's mod loader, and the pack mods. Every file is checked against a hash from a trusted source
  * before it is used:
  *   - Mojang files: SHA-1 from Mojang's version metadata and asset index
  *   - Fabric libraries: the strongest hash in the Fabric profile, or a pinned SHA-256 where the profile has none
- *   - Pack mods: SHA-512 from pack.json
+ *   - NeoForge: a pinned installer, and the hashes it lists (see [NeoForgeInstaller])
+ *   - Pack mods: SHA-512 from the pack
  *
  * Downloads run in parallel. A file that is already verified and unchanged is not read again (see [VerifiedFiles]).
  * If Mojang's or Fabric's metadata servers cannot be reached, an install that already completed still starts.
@@ -69,16 +70,31 @@ class GameInstaller(
     private val json = Json { ignoreUnknownKeys = true }
     private val mc = AppPaths.minecraftDir
     private val mcVersion = pack.minecraft
+    private val gameDir = AppPaths.gameDir(pack.loader)
+    private val librariesDir = mc.resolve("libraries")
 
-    /** One file to fetch and verify. */
-    private data class FileTask(val url: String, val dest: Path, val expected: ExpectedHash)
+    /** What installing the loader adds to the game. */
+    private class LoaderInstall(
+        val profile: LoaderProfile,
+        val tasks: List<FileTask>,
+        /** Library names and files, in order. */
+        val libraries: List<Pair<String, Path>>,
+        /** Runs after every file in [tasks], and Mojang's client jar, is in place. */
+        val finish: (clientJar: Path) -> Unit = {},
+    )
 
-    /** Installs or repairs the game. Also repairs the pack mods when they are already installed. */
-    fun install(settings: LauncherSettings): InstalledGame {
+    /**
+     * Installs or repairs the game. Also repairs the pack mods when they are already installed. [javaExe] runs
+     * NeoForge's setup steps the first time.
+     */
+    fun install(settings: LauncherSettings, javaExe: Path): InstalledGame {
         val cache = VerifiedFiles.open(AppPaths.dataDir)
         try {
             val vanilla = installVanilla(cache)
-            val fabric = installFabric(cache)
+            val loader = when (pack.loader) {
+                ModLoader.FABRIC -> prepareFabric(cache)
+                ModLoader.NEOFORGE -> prepareNeoForge(cache, vanilla, javaExe)
+            }
             val clientJar = mc.resolve("versions").resolve(mcVersion).resolve("$mcVersion.jar")
             val assetsDir = mc.resolve("assets")
 
@@ -90,27 +106,30 @@ class GameInstaller(
                 val artifact = lib.downloads?.artifact ?: continue
                 tasks += FileTask(artifact.url, libraryFile(artifact.path), ExpectedHash(HashAlgo.SHA1, artifact.sha1))
             }
-            for (lib in fabric.libraries) {
-                val relative = mavenPath(lib.name)
-                val base = (lib.url ?: "https://maven.fabricmc.net/").trimEnd('/')
-                tasks += FileTask("$base/$relative", libraryFile(relative), strongestHash(lib))
-            }
+            tasks += loader.tasks
             tasks += assetTasks(vanilla, cache, assetsDir)
 
-            runParallel(tasks, cache)
+            Downloads.fetchAll(tasks, cache, log)
+            loader.finish(clientJar)
 
             val natives = installNatives(vanilla)
             // An unreadable managed list stops the install here. Reading it as missing would skip the mod repair silently.
-            if (managedListExists(AppPaths.gameDir)) syncMods(settings, cache)
+            if (managedListExists(gameDir)) syncMods(settings, cache)
 
             return InstalledGame(
                 vanilla = vanilla,
-                fabric = fabric,
-                // Path is Iterable<Path> (its segments), so the jar is wrapped in a list before it is added.
-                classpath = collectClasspath(vanilla, fabric) + listOf(clientJar),
+                loader = loader.profile,
+                classpath = collectClasspath(vanilla, loader.libraries) + when (pack.loader) {
+                    // Path is Iterable<Path> (its segments), so the jar is wrapped in a list before it is added.
+                    ModLoader.FABRIC -> listOf(clientJar)
+                    // NeoForge finds its patched copy of the game in the libraries folder. Mojang's own jar must stay off
+                    // the class path, or the game's classes would be there twice.
+                    ModLoader.NEOFORGE -> emptyList()
+                },
+                librariesDir = librariesDir,
                 natives = natives,
                 assetsDir = assetsDir,
-                gameDir = AppPaths.gameDir,
+                gameDir = gameDir,
             )
         } finally {
             cache.save()
@@ -162,11 +181,38 @@ class GameInstaller(
             ?: throw IOException("Minecraft $mcVersion is not listed in Mojang's version manifest")
     }
 
+    private fun prepareFabric(cache: VerifiedFiles): LoaderInstall {
+        val fabric = installFabric(cache)
+        return LoaderInstall(
+            profile = LoaderProfile(fabric.id, fabric.mainClass),
+            tasks = fabric.libraries.map { lib ->
+                val relative = mavenPath(lib.name)
+                val base = (lib.url ?: "https://maven.fabricmc.net/").trimEnd('/')
+                FileTask("$base/$relative", libraryFile(relative), strongestHash(lib))
+            },
+            libraries = fabric.libraries.map { it.name to libraryFile(mavenPath(it.name)) },
+        )
+    }
+
+    private fun prepareNeoForge(cache: VerifiedFiles, vanilla: VersionJson, javaExe: Path): LoaderInstall {
+        val installer = NeoForgeInstaller(pack.loaderVersion, mcVersion, librariesDir, cache, log)
+        val metadata = installer.loadMetadata()
+        val version = metadata.version
+        return LoaderInstall(
+            profile = LoaderProfile(version.id, version.mainClass, version.arguments),
+            tasks = installer.runtimeTasks(metadata),
+            libraries = version.libraries.mapNotNull { lib ->
+                lib.downloads?.artifact?.let { lib.name to libraryFile(it.path) }
+            },
+            finish = { clientJar -> installer.buildGame(metadata, vanilla, clientJar, javaExe) },
+        )
+    }
+
     private fun installFabric(cache: VerifiedFiles): FabricProfile {
-        log("Checking Fabric ${pack.fabric}")
-        val id = "fabric-loader-${pack.fabric}-$mcVersion"
+        log("Checking Fabric ${pack.loaderVersion}")
+        val id = "fabric-loader-${pack.loaderVersion}-$mcVersion"
         val profileFile = mc.resolve("versions").resolve(id).resolve("$id.json")
-        val url = "https://meta.fabricmc.net/v2/versions/loader/$mcVersion/${pack.fabric}/profile/json"
+        val url = "https://meta.fabricmc.net/v2/versions/loader/$mcVersion/${pack.loaderVersion}/profile/json"
 
         // Only the download and its check fall back to the saved copy. A failure to write the file is handled below, so it
         // is not reported as a server outage.
@@ -221,7 +267,7 @@ class GameInstaller(
             null
         }
         if (saved == null) {
-            throw IOException("Fabric ${pack.fabric} needs a first-time internet connection to download its profile")
+            throw IOException("Fabric ${pack.loaderVersion} needs a first-time internet connection to download its profile")
         }
         log("Fabric metadata $reason; using the saved copy.")
         return saved
@@ -235,16 +281,16 @@ class GameInstaller(
             false
         }
 
-    /** Vanilla libraries first. Fabric's entries replace vanilla entries with the same group and artifact. */
-    private fun collectClasspath(vanilla: VersionJson, fabric: FabricProfile): List<Path> {
+    /** Vanilla libraries first. The loader's entries replace vanilla entries with the same group and artifact. */
+    private fun collectClasspath(vanilla: VersionJson, loaderLibraries: List<Pair<String, Path>>): List<Path> {
         val byKey = LinkedHashMap<String, Path>()
         for (lib in vanilla.libraries) {
             if (!Rules.allowed(lib.rules) || isNativeOnly(lib)) continue
             val artifact = lib.downloads?.artifact ?: continue
             byKey[groupArtifact(lib.name)] = libraryFile(artifact.path)
         }
-        for (lib in fabric.libraries) {
-            byKey[groupArtifact(lib.name)] = libraryFile(mavenPath(lib.name))
+        for ((name, file) in loaderLibraries) {
+            byKey[groupArtifact(name)] = file
         }
         return byKey.values.toList()
     }
@@ -261,48 +307,6 @@ class GameInstaller(
                 dest = assetsDir.resolve("objects").resolve(prefix).resolve(obj.hash),
                 expected = ExpectedHash(HashAlgo.SHA1, obj.hash),
             )
-        }
-    }
-
-    /**
-     * Fetches and verifies [tasks] on a small pool of threads. Each destination is fetched once, even when several
-     * asset names share one hash, because two writers on one file would race. The first failure is rethrown and the
-     * remaining work is cancelled. Files that are already verified are skipped.
-     */
-    private fun runParallel(tasks: List<FileTask>, cache: VerifiedFiles) {
-        val byDest = LinkedHashMap<Path, FileTask>()
-        for (t in tasks) {
-            val key = t.dest.toAbsolutePath().normalize()
-            val prior = byDest.putIfAbsent(key, t) ?: continue
-            require(prior.expected.algo == t.expected.algo && prior.expected.normalized == t.expected.normalized) {
-                "Two different files are expected at $key"
-            }
-        }
-        val unique = byDest.values.toList()
-        if (unique.isEmpty()) return
-        log("Checking ${unique.size} files")
-
-        val pool = Executors.newFixedThreadPool(WORKERS) { r ->
-            Thread(r, "lickity-download").apply { isDaemon = true }
-        }
-        val futures = unique.map { t -> pool.submit<Unit> { cache.fetchVerified(t.url, t.dest, t.expected) } }
-        try {
-            var done = 0
-            for (future in futures) {
-                try {
-                    future.get()
-                } catch (e: ExecutionException) {
-                    throw e.cause ?: e
-                }
-                done++
-                if (done % 500 == 0) log("Verified $done / ${unique.size} files")
-            }
-        } catch (e: Throwable) {
-            futures.forEach { it.cancel(true) }
-            throw e
-        } finally {
-            pool.shutdownNow()
-            pool.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)
         }
     }
 
@@ -367,11 +371,11 @@ class GameInstaller(
      * repair there also stops the install. Mods that are already verified and unchanged are skipped.
      */
     private fun syncMods(settings: LauncherSettings, cache: VerifiedFiles) {
-        val modsDir = AppPaths.gameDir.resolve("mods")
+        val modsDir = gameDir.resolve("mods")
         Files.createDirectories(modsDir)
         val wanted: List<PackMod> = pack.mods.filter { it.side != "server" && isEnabled(it, settings) }
         for (mod in wanted) {
-            require(isSafeJarName(mod.filename)) { "Unsafe mod file name in pack.json: ${mod.filename}" }
+            require(isSafeJarName(mod.filename)) { "Unsafe mod file name in the pack: ${mod.filename}" }
         }
         val wantedNames = wanted.map { it.filename }.toSet()
 
@@ -383,11 +387,12 @@ class GameInstaller(
             deleteStaleStaging(modsDir, STAGING_PREFIX)
             val staging = Files.createTempDirectory(modsDir, "$STAGING_PREFIX-")
             try {
-                runParallel(
+                Downloads.fetchAll(
                     needed.map { mod ->
                         FileTask(mod.url, staging.resolve(mod.filename), ExpectedHash(HashAlgo.SHA512, mod.sha512))
                     },
                     cache,
+                    log,
                 )
                 for (mod in needed) {
                     val target = modsDir.resolve(mod.filename)
@@ -432,7 +437,7 @@ class GameInstaller(
 
     /** A file under the Mojang libraries folder. Rejects any path that would leave that folder. */
     private fun libraryFile(relative: String): Path {
-        val root = mc.resolve("libraries").normalize()
+        val root = librariesDir.normalize()
         val file = root.resolve(relative).normalize()
         require(file.startsWith(root)) { "Library path leaves the libraries folder: $relative" }
         return file
@@ -449,12 +454,6 @@ class GameInstaller(
     }
 
     companion object {
-        /** Download threads: enough to hide network latency without flooding the connection. */
-        private const val WORKERS = 8
-
-        /** After a failure, how long to wait for cancelled downloads to stop before the installer returns. */
-        private const val SHUTDOWN_WAIT_SECONDS = 15L
-
         private const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         private const val ASSET_BASE = "https://resources.download.minecraft.net"
         /** Prefix of the per-sync staging folders in mods/. Folders left by an interrupted sync are removed after an hour. */
@@ -507,7 +506,7 @@ class GameInstaller(
          * installed here, so Play stays off until the list can be read. install() uses [managedListExists] instead, which
          * stops with an error.
          */
-        fun modsPresent(gameDir: Path = AppPaths.gameDir): Boolean = try {
+        fun modsPresent(gameDir: Path): Boolean = try {
             managedListExists(gameDir)
         } catch (ignored: IOException) {
             false
@@ -569,13 +568,14 @@ class GameInstaller(
             "net.fabricmc:fabric-loader:0.20.1" to "d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad",
         )
 
-        /** group:artifact:version[:classifier] to the Maven repository path. */
+        /** group:artifact:version[:classifier][@extension] to the Maven repository path. */
         fun mavenPath(coordinates: String): String {
-            val parts = coordinates.split(":")
+            val extension = coordinates.substringAfter('@', "jar")
+            val parts = coordinates.substringBefore('@').split(":")
             require(parts.size >= 3) { "Bad Maven coordinates: $coordinates" }
             val (group, artifact, version) = Triple(parts[0], parts[1], parts[2])
             val classifier = parts.getOrNull(3)?.let { "-$it" } ?: ""
-            return "${group.replace('.', '/')}/$artifact/$version/$artifact-$version$classifier.jar"
+            return "${group.replace('.', '/')}/$artifact/$version/$artifact-$version$classifier.$extension"
         }
 
         private fun groupArtifact(coordinates: String): String {

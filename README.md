@@ -4,8 +4,9 @@ Lickity is a performance-focused Minecraft Java Edition client. It is built for 
 only: no cosmetics, no social features, no telemetry, and no gameplay advantages.
 
 > **Status: pre-release.** The performance pack, the companion mod (`core-mod/`), the compat-patch
-> framework, and the launcher (`launcher/`) are in this repository and compile. The core mod has not
-> been run in Minecraft yet, so no in-game speed-up has been measured. Install-time measurements are
+> framework, and the launcher (`launcher/`) are in this repository and compile. Minecraft
+> starts to the title screen with the core mod on both Fabric and NeoForge, but the mod has not been tried in a world,
+> and no in-game speed-up has been measured. Install-time measurements are
 > in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 <!-- Screenshot placeholders: add once the HUD and launcher exist -->
@@ -13,7 +14,7 @@ only: no cosmetics, no social features, no telemetry, and no gameplay advantages
 
 ## What's in the pack (Phase 1)
 
-Minecraft **1.21.1** with **Fabric** and these mods:
+Minecraft **1.21.1** with **Fabric** or **NeoForge**, and these mods:
 
 - Lithium: game logic optimizations
 - FerriteCore: lower memory use
@@ -32,7 +33,12 @@ because its license forbids commercial advantage or monetary compensation. See
 Mods are referenced, not bundled. Your launcher downloads each jar from Modrinth and checks its
 SHA-512 hash.
 
+Both loaders get the same mods. The Fabric pack also includes Fabric API, which NeoForge does not need. Fabric mods do
+not work in NeoForge, or the other way around, so the launcher keeps a separate game folder for each.
+
 ## Using the pack with Prism Launcher
+
+These steps are for the Fabric pack in `pack/`. The NeoForge pack is in `pack-neoforge/`. Its export has not been tested.
 
 1. Install [Prism Launcher](https://prismlauncher.org/) and sign in with your Minecraft account.
 2. Build the modpack file from this repository:
@@ -57,8 +63,9 @@ SHA-512 hash.
 
 ## Launcher (in development)
 
-The launcher in `launcher/` installs Minecraft 1.21.1, Fabric 0.20.1, and the pack's mods, then
-starts the game. Building it needs JDK 21.
+The launcher in `launcher/` installs Minecraft 1.21.1, Fabric 0.20.1 or NeoForge 21.1.268, and the
+pack's mods, then starts the game. Choose the mod loader on the Play tab. See [docs/NEOFORGE.md](docs/NEOFORGE.md) for
+how NeoForge is installed. Building it needs JDK 21.
 
 ```powershell
 cd launcher
@@ -74,10 +81,11 @@ Every download is checked against a hash from a trusted source before the launch
 
 | Path | Contents |
 |------|----------|
-| `pack/` | packwiz metadata for the mod pack. No jars. |
+| `pack/`, `pack-neoforge/` | packwiz metadata for the Fabric and NeoForge packs. No jars. |
 | `core-mod/` | Companion Fabric mod: HUD, config screen, and optional performance caps. |
-| `launcher/` | Desktop launcher (Kotlin, Compose). Installs Minecraft, Fabric, and the pack, then starts the game. |
-| `docs/` | JVM flags, profiling notes, sign-in setup, and benchmarks. |
+| `core-mod-neoforge/` | The same mod for NeoForge. Shares its loader-neutral code with `core-mod/`. |
+| `launcher/` | Desktop launcher (Kotlin, Compose). Installs Minecraft, the mod loader, and the pack, then starts the game. |
+| `docs/` | JVM flags, profiling notes, sign-in setup, NeoForge notes, and benchmarks. |
 | `tools/` | Offline checks for the pack metadata. |
 | `THIRD_PARTY.md` | License and source for every third-party mod. |
 | `LICENSE` | GPL-3.0. Applies to Lickity's own code. |

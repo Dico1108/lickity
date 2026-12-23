@@ -1,12 +1,15 @@
-"""Export the packwiz pack in pack/ to the launcher's pinned manifest.
+"""Export the packwiz packs to the launcher's pinned manifests, one per mod loader.
 
-The launcher reads launcher/src/main/resources/pack.json at runtime. That file is generated from
-pack/pack.toml and pack/mods/*.pw.toml, so the launcher and the packwiz pack can never disagree
-about which mods, versions, or hashes to install.
+  pack/           -> launcher/src/main/resources/pack.json           (Fabric)
+  pack-neoforge/  -> launcher/src/main/resources/pack-neoforge.json  (NeoForge)
+
+The launcher reads those files at runtime. They are generated from each pack's pack.toml and
+mods/*.pw.toml, so the launcher and the packwiz packs can never disagree about which mods,
+versions, or hashes to install.
 
 Usage:
-    python tools/export_launcher_pack.py          # write pack.json
-    python tools/export_launcher_pack.py --check  # exit 1 if pack.json is out of date
+    python tools/export_launcher_pack.py          # write the manifests
+    python tools/export_launcher_pack.py --check  # exit 1 if one is out of date
 """
 import json
 import os
@@ -14,8 +17,13 @@ import sys
 import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PACK = os.path.join(ROOT, "pack")
-OUT = os.path.join(ROOT, "launcher", "src", "main", "resources", "pack.json")
+RESOURCES = os.path.join(ROOT, "launcher", "src", "main", "resources")
+
+# (mod loader, as packwiz names it; pack folder; launcher manifest)
+PACKS = [
+    ("fabric", os.path.join(ROOT, "pack"), os.path.join(RESOURCES, "pack.json")),
+    ("neoforge", os.path.join(ROOT, "pack-neoforge"), os.path.join(RESOURCES, "pack-neoforge.json")),
+]
 
 
 def load(path):
@@ -23,10 +31,10 @@ def load(path):
         return tomllib.load(fh)
 
 
-def build_manifest():
-    pack = load(os.path.join(PACK, "pack.toml"))
+def build_manifest(loader, folder):
+    pack = load(os.path.join(folder, "pack.toml"))
     mods = []
-    mods_dir = os.path.join(PACK, "mods")
+    mods_dir = os.path.join(folder, "mods")
     for name in sorted(os.listdir(mods_dir)):
         if not name.endswith(".pw.toml"):
             continue
@@ -49,7 +57,8 @@ def build_manifest():
         })
     return {
         "minecraft": pack["versions"]["minecraft"],
-        "fabric": pack["versions"]["fabric"],
+        "loader": loader,
+        "loaderVersion": pack["versions"][loader],
         "mods": mods,
     }
 
@@ -59,19 +68,23 @@ def render(manifest):
 
 
 def main():
-    text = render(build_manifest())
-    if "--check" in sys.argv:
-        current = open(OUT, encoding="utf-8").read() if os.path.isfile(OUT) else ""
-        if current != text:
-            print("pack.json is out of date; run: python tools/export_launcher_pack.py")
-            return 1
-        print("pack.json is up to date")
-        return 0
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    print(f"wrote {os.path.relpath(OUT, ROOT)}")
-    return 0
+    status = 0
+    for loader, folder, out in PACKS:
+        text = render(build_manifest(loader, folder))
+        name = os.path.basename(out)
+        if "--check" in sys.argv:
+            current = open(out, encoding="utf-8").read() if os.path.isfile(out) else ""
+            if current != text:
+                print(f"{name} is out of date; run: python tools/export_launcher_pack.py")
+                status = 1
+            else:
+                print(f"{name} is up to date")
+            continue
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        print(f"wrote {os.path.relpath(out, ROOT)}")
+    return status
 
 
 if __name__ == "__main__":

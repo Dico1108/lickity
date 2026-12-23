@@ -2,6 +2,7 @@ package dev.lickity.launcher
 
 import dev.lickity.launcher.auth.MicrosoftAuth
 import dev.lickity.launcher.install.GameInstaller
+import dev.lickity.launcher.install.NeoForgeInstaller
 import dev.lickity.launcher.mojang.Arguments
 import dev.lickity.launcher.mojang.Rule
 import dev.lickity.launcher.mojang.OsRule
@@ -9,6 +10,7 @@ import dev.lickity.launcher.mojang.Rules
 import dev.lickity.launcher.net.ExpectedHash
 import dev.lickity.launcher.net.HashAlgo
 import dev.lickity.launcher.net.Hashing
+import dev.lickity.launcher.pack.ModLoader
 import dev.lickity.launcher.pack.PackManifest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -130,6 +132,10 @@ class InstallerTests {
             "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar",
             GameInstaller.mavenPath("org.lwjgl:lwjgl:3.3.3:natives-windows"),
         )
+        assertEquals(
+            "net/neoforged/neoform/1.0/neoform-1.0-mappings.txt",
+            GameInstaller.mavenPath("net.neoforged:neoform:1.0:mappings@txt"),
+        )
     }
 
     @Test
@@ -144,16 +150,25 @@ class InstallerTests {
 class PackManifestTests {
     @Test
     fun bundledPackManifestLoadsWithPinnedVersions() {
-        val pack = PackManifest.load()
+        val pack = PackManifest.load(ModLoader.FABRIC)
         assertEquals("1.21.1", pack.minecraft)
-        assertEquals("0.20.1", pack.fabric)
+        assertEquals("0.20.1", pack.loaderVersion)
         assertTrue(pack.mods.isNotEmpty())
     }
 
     @Test
+    fun theNeoForgePackHasTheSameModsExceptFabricApiAndPinnedInstallerHashes() {
+        val neoForge = PackManifest.load(ModLoader.NEOFORGE)
+        val fabric = PackManifest.load(ModLoader.FABRIC)
+        assertEquals(fabric.minecraft, neoForge.minecraft)
+        assertEquals(fabric.mods.map { it.id }.toSet() - "fabric-api", neoForge.mods.map { it.id }.toSet())
+        assertTrue(neoForge.mods.filter { it.optional }.none { it.defaultOn })
+        assertTrue(neoForge.loaderVersion in NeoForgeInstaller.PINS)
+    }
+
+    @Test
     fun everyModHasAModrinthUrlAndSha512() {
-        val pack = PackManifest.load()
-        for (mod in pack.mods) {
+        for (mod in ModLoader.entries.flatMap { PackManifest.load(it).mods }) {
             assertTrue(mod.url.startsWith("https://cdn.modrinth.com/"), "bad url for ${mod.id}")
             assertEquals(128, mod.sha512.length, "bad sha512 for ${mod.id}")
         }
@@ -161,7 +176,7 @@ class PackManifestTests {
 
     @Test
     fun optionalModsAreOffByDefaultAndFabricApiIsRequired() {
-        val pack = PackManifest.load()
+        val pack = PackManifest.load(ModLoader.FABRIC)
         val sodium = pack.mods.first { it.id == "sodium" }
         assertTrue(sodium.optional)
         assertFalse(sodium.defaultOn)

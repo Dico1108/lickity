@@ -1,9 +1,7 @@
 package com.lickity.core.compat;
 
 import com.lickity.core.config.LickityConfig;
-import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.loader.api.Version;
-import net.fabricmc.loader.api.metadata.version.VersionPredicate;
+import com.lickity.core.platform.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,8 +15,12 @@ import java.util.Map;
  * <ol>
  *   <li>the user has compat patches enabled in the config,</li>
  *   <li>the mod with {@code modId} is loaded, and</li>
- *   <li>that mod's version matches {@code versionRange}.</li>
+ *   <li>that mod's version is at least {@code minVersion} and below {@code maxVersion}.</li>
  * </ol>
+ *
+ * <p>The Fabric and NeoForge builds share this class and {@code lickity-compat.mixins.json}. A mixin
+ * listed there must therefore exist in both builds under the same class name: Mixin reads every listed
+ * class before it asks whether to apply it, so a missing one stops the game from starting.
  *
  * <p>To add a patch: write the mixin in {@code com.lickity.core.compat.<modid>}, list it under
  * "client" in {@code lickity-compat.mixins.json} (package {@code com.lickity.core.compat}), then
@@ -30,8 +32,17 @@ public final class CompatRegistry {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("lickity-core/compat");
 
-    /** Which mod and version range a compat mixin needs. */
-    public record Gate(String modId, String versionRange) {
+    /**
+     * Which mod and versions a compat mixin needs.
+     *
+     * @param minVersion lowest version that matches (inclusive)
+     * @param maxVersion first version that no longer matches (exclusive)
+     */
+    public record Gate(String modId, String minVersion, String maxVersion) {
+        /** The range as text, for the log. Each platform builds its own range check. */
+        String versionRange() {
+            return ">=" + minVersion + " <" + maxVersion;
+        }
     }
 
     /**
@@ -43,7 +54,7 @@ public final class CompatRegistry {
      */
     private static final Map<String, Gate> PATCHES = Map.of(
             "com.lickity.core.compat.minecraft.RainSplashThrottleMixin",
-            new Gate("minecraft", ">=1.21 <1.22"));
+            new Gate("minecraft", "1.21", "1.22"));
 
     private CompatRegistry() {
     }
@@ -58,32 +69,24 @@ public final class CompatRegistry {
         if (!LickityConfig.get().compatPatchesEnabled) {
             return false;
         }
-        FabricLoader loader = FabricLoader.getInstance();
-        if (!loader.isModLoaded(gate.modId())) {
+        String version = Platform.modVersion(gate.modId());
+        if (version == null) {
             return false;
         }
-        boolean apply = loader.getModContainer(gate.modId())
-                .map(container -> versionMatches(container.getMetadata().getVersion(), gate, mixinClassName))
-                .orElse(false);
-        if (apply) {
-            LOGGER.info("Applying compat patch {} for {} {}", mixinClassName, gate.modId(), gate.versionRange());
-        }
-        return apply;
-    }
-
-    private static boolean versionMatches(Version version, Gate gate, String mixinClassName) {
+        boolean apply;
         try {
-            VersionPredicate predicate = VersionPredicate.parse(gate.versionRange());
-            boolean match = predicate.test(version);
-            if (!match) {
-                LOGGER.info("Skipping {}: {} {} is outside {}", mixinClassName, gate.modId(),
-                        version.getFriendlyString(), gate.versionRange());
-            }
-            return match;
+            apply = Platform.isModInRange(gate.modId(), gate.minVersion(), gate.maxVersion());
         } catch (Exception e) {
             // A bad range must never crash the client. Treat it as "do not apply".
             LOGGER.warn("Invalid version range '{}' for {}; patch disabled", gate.versionRange(), mixinClassName);
             return false;
         }
+        if (apply) {
+            LOGGER.info("Applying compat patch {} for {} {}", mixinClassName, gate.modId(), gate.versionRange());
+        } else {
+            LOGGER.info("Skipping {}: {} {} is outside {}", mixinClassName, gate.modId(), version,
+                    gate.versionRange());
+        }
+        return apply;
     }
 }

@@ -12,7 +12,7 @@ hold:
 2. A mod with ID `<modid>` is loaded.
 3. That mod's version matches the patch's version range.
 
-The gate lives in [`CompatRegistry`](../core-mod/src/main/java/com/lickity/core/compat/CompatRegistry.java).
+The gate lives in [`CompatRegistry`](../core-mod/src/shared/java/com/lickity/core/compat/CompatRegistry.java).
 `LickityMixinPlugin` consults it for every mixin under `com.lickity.core.compat`.
 
 Two rules follow from this:
@@ -22,13 +22,9 @@ Two rules follow from this:
 
 ## Version ranges
 
-Ranges use Fabric Loader's version predicate syntax:
-
-| Range | Meaning |
-|-------|---------|
-| `>=1.2.0` | 1.2.0 or newer |
-| `>=1.2.0 <2.0.0` | 1.2.0 up to, not including, 2.0.0 |
-| `1.4.x` | Any 1.4 patch release |
+A gate has a lowest version, which is included, and an upper limit, which is not. For example,
+`Gate("minecraft", "1.21", "1.22")` covers 1.21 and 1.21.1 but not 1.22. Each loader compares the
+versions with its own rules, through the `Platform` class of its build.
 
 Set the range to the versions you have actually tested. Don't use an open-ended range for a
 patch that touches internal code.
@@ -36,7 +32,10 @@ patch that touches internal code.
 ## Adding a patch
 
 1. **Profile first.** Follow [PROFILING.md](PROFILING.md) and confirm the hot spot.
-2. **Write the mixin** in `core-mod/src/main/java/com/lickity/core/compat/<modid>/`. Use
+2. **Write the mixin** in `core-mod/src/main/java/com/lickity/core/compat/<modid>/` (Fabric, Yarn
+   names), and with the same class name in `core-mod-neoforge/src/main/java/` at the same path
+   (NeoForge, Mojang names). The two builds share the list of mixins, so a class that is missing
+   from one of them stops that loader's game from starting. Use
    `compat/minecraft/RainSplashThrottleMixin.java` as the template. It is gated on the vanilla
    `minecraft` mod, which is always present.
 3. **Verify the target.** Check the target class, method, and descriptor against the mod's
@@ -47,7 +46,7 @@ patch that touches internal code.
    is for mixins that always apply. The plugin decides whether a listed compat mixin applies, so
    listing it doesn't force it on.
 5. **Add a `CompatRegistry` entry** with the mod ID and version range.
-6. **Build** with `./gradlew build`.
+6. **Build** with `./gradlew build` in both `core-mod/` and `core-mod-neoforge/`.
 7. **Test** with the mod installed and at a version inside the range. Test again with the mod
    absent, and with a version outside the range. In both cases the patch should not load.
 

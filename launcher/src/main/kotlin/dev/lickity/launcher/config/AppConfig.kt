@@ -3,6 +3,7 @@ package dev.lickity.launcher.config
 import dev.lickity.launcher.io.isRegularFileChecked
 import dev.lickity.launcher.io.moveAside
 import dev.lickity.launcher.io.writeAtomic
+import dev.lickity.launcher.pack.ModLoader
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -28,10 +29,13 @@ object AppPaths {
 
     /** Shared Mojang content: client jar, libraries, assets, natives. */
     val minecraftDir: Path = dataDir.resolve("minecraft")
-    val gameDir: Path = dataDir.resolve("instances").resolve("1.21.1")
+    private val instancesDir: Path = dataDir.resolve("instances")
     val runtimeDir: Path = dataDir.resolve("runtime")
     val settingsFile: Path = dataDir.resolve("settings.json")
     val logsDir: Path = dataDir.resolve("logs")
+
+    /** The game folder for [loader]: mods, worlds, and options. */
+    fun gameDir(loader: ModLoader): Path = instancesDir.resolve(loader.instanceName)
 }
 
 /**
@@ -91,6 +95,8 @@ data class LauncherSettings(
     val jvmArgs: String? = null,
     val enableSodium: Boolean = false,
     val enableEntityCulling: Boolean = false,
+    /** The mod loader that Play starts. */
+    val loader: ModLoader = ModLoader.FABRIC,
 ) {
     /**
      * The JVM options passed to the game, without any that the launcher must control itself. If nothing is left, for
@@ -211,7 +217,8 @@ data class LauncherSettings(
         /**
          * Prefixes of options the launcher does not pass through. They cover memory and boot options, agents, the class
          * and module paths, native library folders, argument files, and options that run commands or read flags from a
-         * file on a crash. They also cover options that load extra mods (every Fabric setting), change the trust store,
+         * file on a crash. They also cover options that load extra mods or code (every Fabric and NeoForge loader setting, and
+         * the class path settings of NeoForge's start-up library), change the trust store,
          * the Java home, or the security settings, or load code by name or from a URL: RMI codebases, JNDI and log4j
          * lookups, shared class archives, and the JDK's boot and module paths.
          *
@@ -242,6 +249,7 @@ data class LauncherSettings(
             "-Djavax.net.debug", "-Djdk.httpclient.", "-Djdk.internal.httpclient.", "-Dsun.net.http.capture",
             "-Djava.util.logging.", "-Djdk.system.logger.",
             "-Dorg.lwjgl.", "-Dfabric.",
+            "-Dfml.", "-Dbsl.", "-DlegacyClassPath", "-DignoreList", "-DmergeModules", "-DlibraryDirectory",
             "-Djavax.net.ssl.trustStore", "-Djava.security.properties", "-Djava.home",
             "-Djava.system.class.loader", "-Dsun.boot.", "-Djna.", "-Djava.rmi.", "-Dcom.sun.jndi.", "-Dlog4j",
             "-Dminecraft.api.", "-Dcom.sun.management.",
@@ -317,7 +325,12 @@ object SettingsStore {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
     /** Settings, plus a short note for the player when a value was changed or the file was damaged. */
-    data class Loaded(val settings: LauncherSettings, val notice: String?)
+    data class Loaded(
+        val settings: LauncherSettings,
+        val notice: String?,
+        /** The file exists but could not be read, so [settings] are defaults and not what the player saved. */
+        val unreadable: Boolean = false,
+    )
 
     private const val UNREADABLE_NOTICE = "Settings could not be read, so defaults are in use."
 
@@ -330,13 +343,13 @@ object SettingsStore {
         val present = try {
             isRegularFileChecked(file)
         } catch (ignored: IOException) {
-            return Loaded(LauncherSettings(), UNREADABLE_NOTICE)
+            return Loaded(LauncherSettings(), UNREADABLE_NOTICE, unreadable = true)
         }
         if (!present) return Loaded(LauncherSettings(), null)
         val text = try {
             Files.readString(file)
         } catch (ignored: IOException) {
-            return Loaded(LauncherSettings(), UNREADABLE_NOTICE)
+            return Loaded(LauncherSettings(), UNREADABLE_NOTICE, unreadable = true)
         }
         val parsed = try {
             json.decodeFromString(LauncherSettings.serializer(), text)
@@ -348,6 +361,16 @@ object SettingsStore {
         }
         val checked = parsed.checked()
         return Loaded(checked.settings, checked.notes.joinToString(" ").ifEmpty { null })
+    }
+
+    /**
+     * Saves only the mod loader and keeps every other saved setting. Throws an IOException if the file cannot be read,
+     * because writing it then would replace the player's settings with defaults.
+     */
+    fun saveLoader(loader: ModLoader, file: Path = AppPaths.settingsFile) {
+        val saved = loadWithNotice(file)
+        if (saved.unreadable) throw IOException("The settings file could not be read, so it was not changed")
+        save(saved.settings.copy(loader = loader), file)
     }
 
     /** Writes the settings atomically, so an interrupted save cannot leave an unreadable file behind. */

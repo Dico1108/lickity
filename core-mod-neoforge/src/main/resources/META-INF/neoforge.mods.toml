@@ -1,0 +1,32 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "GPL-3.0-only"
+issueTrackerURL = "https://github.com/Dico1108/lickity/issues"
+
+[[mods]]
+modId = "lickity_core"
+version = "${version}"
+displayName = "Lickity Core"
+displayURL = "https://github.com/Dico1108/lickity"
+authors = "Lickity contributors"
+description = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. Performance-focused companion mod for the Lickity client: HUD, config screen, and small performance toggles."
+
+[[mixins]]
+config = "lickity-core.mixins.json"
+
+[[mixins]]
+config = "lickity-compat.mixins.json"
+
+[[dependencies.lickity_core]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.lickity_core]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.22)"
+ordering = "NONE"
+side = "CLIENT"

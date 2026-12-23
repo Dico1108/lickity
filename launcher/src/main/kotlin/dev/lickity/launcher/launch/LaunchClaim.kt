@@ -18,6 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
  * the game and is released when the game exits (see [GameLauncher.start]). The operating system also drops the lock when
  * the window's process ends, so a crashed window cannot block later launches. Without this claim, two windows could
  * both see "no game running" and both prepare the same folder.
+ *
+ * The launcher also takes a claim on its data folder while it installs, because the files there are shared by the game
+ * folders of both mod loaders.
  */
 internal class LaunchClaim private constructor(
     private val key: String,
