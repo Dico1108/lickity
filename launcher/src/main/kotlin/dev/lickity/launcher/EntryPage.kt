@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -27,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -178,7 +180,8 @@ private fun CodePanel(code: SignInCode) {
 @Composable
 private fun ModList(state: WindowState, actions: LauncherActions, entry: String) {
     var search by remember(entry) { mutableStateOf("") }
-    val found = remember(state.mods, search) { state.mods.filter { it.fileName.contains(search.trim(), ignoreCase = true) } }
+    val all = state.mods.orEmpty()
+    val found = remember(all, search) { all.filter { it.fileName.contains(search.trim(), ignoreCase = true) } }
     val (fromPack, own) = found.partition { it.managed }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -189,7 +192,8 @@ private fun ModList(state: WindowState, actions: LauncherActions, entry: String)
                     chooseJar(loader)?.let { file -> actions.changeLocalMods { dir, managed -> LocalMods.addFile(file, dir, managed, loader) } }
                 }
                 QuietAction("Refresh", !state.busy) { actions.refreshLocalMods() }
-                if (state.mods.size > SEARCH_FROM) SearchField(search, { search = it }, Modifier.weight(1f).widthIn(max = 320.dp))
+                // It stays while it holds text, or a shorter list would be filtered with no way to clear it.
+                if (all.size > SEARCH_FROM || search.isNotEmpty()) SearchField(search, { search = it }, Modifier.weight(1f).widthIn(max = 320.dp))
             }
             Note(
                 "Add .jar or .zip files made for ${state.loader.displayName}. A mod can do anything Minecraft can on this computer, so " +
@@ -198,7 +202,8 @@ private fun ModList(state: WindowState, actions: LauncherActions, entry: String)
             )
         }
         when {
-            state.mods.isEmpty() -> item {
+            state.mods == null -> Unit
+            all.isEmpty() -> item {
                 val next = if (state.modpack == null) " Lickity's own are added when you choose Install mods, after you sign in." else ""
                 Body("There are no mods here yet.$next", Modifier.padding(vertical = 8.dp))
             }
@@ -273,18 +278,24 @@ private val LocalMods.Entry.shownName: String get() = fileName.removeSuffix(Loca
 
 /** The newest line is at the bottom, and the list stays there unless the player scrolls up. */
 @Composable
-private fun Log(lines: List<String>) {
+private fun Log(lines: List<LogLine>) {
     if (lines.isEmpty()) {
         Body("Nothing has happened yet. Lines from Lickity and Minecraft appear here.", Modifier.padding(24.dp))
         return
     }
+    val list = rememberLazyListState()
+    // The keys hold the list on the line being read. At the bottom, that would keep it from following the newest line.
+    SideEffect {
+        if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+    }
     SelectionContainer {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+            list,
             reverseLayout = true,
             verticalArrangement = Arrangement.Top,
         ) {
-            items(lines.asReversed()) { Text(it, Modifier.padding(vertical = 1.dp), style = Type.small) }
+            items(lines.asReversed(), key = { it.id }) { Text(it.text, Modifier.padding(vertical = 1.dp), style = Type.small) }
         }
     }
 }

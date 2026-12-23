@@ -1,8 +1,11 @@
 package dev.lickity.launcher
 
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.lickity.launcher.auth.MicrosoftAuth
@@ -38,6 +41,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -72,6 +76,9 @@ enum class CurseForgeKey { NONE, SAVED, SESSION, ENVIRONMENT }
 /** An import that waits for the player to download [files] in the browser. */
 data class PendingImport(val zip: Path, val packName: String, val files: List<ManualFile>)
 
+/** One line of the log. [id] stays with the line, so the list on the page can keep its place while new lines arrive. */
+data class LogLine(val id: Long, val text: String)
+
 /** The code that the player enters at [link] to approve a sign-in. */
 data class SignInCode(val code: String, val link: String)
 
@@ -93,16 +100,16 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
     /** The sign-in kept on this computer, encrypted for the current Windows account. Empty on other systems. */
     private val vault: SecretVault = SecretVault.forThisSystem(AppPaths.dataDir.resolve(SAVED_SIGN_IN_FILE))
 
-    private val _localMods = MutableStateFlow<List<LocalMods.Entry>>(emptyList())
-    /** The mods in the game folder, pack and local, for the list on the page. Reload with [refreshLocalMods]. */
-    val localMods: StateFlow<List<LocalMods.Entry>> = _localMods.asStateFlow()
+    private val _localMods = MutableStateFlow<List<LocalMods.Entry>?>(null)
+    /** The mods in the game folder, pack and local, for the list on the page. Null until the folder has been read. Reload with [refreshLocalMods]. */
+    val localMods: StateFlow<List<LocalMods.Entry>?> = _localMods.asStateFlow()
 
     private val _signInCode = MutableStateFlow<SignInCode?>(null)
     /** Set while Microsoft waits for the player's approval in the browser. */
     val signInCode: StateFlow<SignInCode?> = _signInCode.asStateFlow()
 
-    private val _log = MutableStateFlow<List<String>>(emptyList())
-    val log: StateFlow<List<String>> = _log.asStateFlow()
+    private val _log = MutableStateFlow<List<LogLine>>(emptyList())
+    val log: StateFlow<List<LogLine>> = _log.asStateFlow()
 
     private val loadedSettings = SettingsStore.loadWithNotice()
     private val _settings = MutableStateFlow(loadedSettings.settings)
@@ -117,6 +124,10 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
     private val _modpack = MutableStateFlow(_settings.value.modpack?.let(packStore::find))
     /** The imported pack that Play starts, or null for Lickity's own pack. */
     val modpack: StateFlow<InstalledPack?> = _modpack.asStateFlow()
+
+    private val _importsDone = MutableStateFlow(0)
+    /** Counts the packs imported in this window, so the window can show each one, even if it was already selected. */
+    val importsDone: StateFlow<Int> = _importsDone.asStateFlow()
 
     private val _pendingImport = MutableStateFlow<PendingImport?>(null)
     val pendingImport: StateFlow<PendingImport?> = _pendingImport.asStateFlow()
@@ -235,7 +246,7 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
         _modpack.value = pack
         _modsInstalled.value = isReady()
         // The list belongs to the other game folder until it is read again.
-        _localMods.value = emptyList()
+        _localMods.value = null
         try {
             SettingsStore.saveLoader(loader, modpack = pack?.id)
             true
@@ -278,10 +289,12 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
         pendingLines.add(line)
     }
 
+    private var nextLine = 0L
+
     private fun flushLog() {
-        val batch = ArrayList<String>()
+        val batch = ArrayList<LogLine>()
         while (true) {
-            batch.add(pendingLines.poll() ?: break)
+            batch.add(LogLine(nextLine++, pendingLines.poll() ?: break))
         }
         if (batch.isNotEmpty()) _log.update { (it + batch).takeLast(LOG_LINES) }
     }
@@ -528,8 +541,10 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
                 if (_pendingImport.value == null) runCatching { ModpackImporter(packStore, ::status).discardDownloads() }
                 val saved = choose(_settings.value.loader, pack)
                 result.notes.forEach(::appendLog)
+                val seeLog = if (result.notes.isEmpty()) "" else " Open Log for notes about this import."
                 val unsaved = if (saved) "" else " The choice could not be saved for next time."
-                status("Installed ${pack.label}. It is selected in the list.$unsaved${memoryAdvice(pack)}")
+                status("Installed ${pack.label}. It is selected in the list.$seeLog$unsaved${memoryAdvice(pack)}")
+                _importsDone.update { it + 1 }
             }
             is ImportResult.NeedsFiles ->
                 status("${result.packName} needs ${result.files.size} files that you must download yourself. They are listed on the Add a modpack page.")
@@ -616,7 +631,7 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
         }
         reloadModpacks()
         // If the pack is gone, the window now shows another game folder, so its list of mods must not stay.
-        _localMods.value = emptyList()
+        _localMods.value = null
         refreshLocalMods()
         throw PackException(
             if (current == null) {
@@ -776,14 +791,20 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
     }
 }
 
+/** [wanted], or less on a small or strongly scaled screen, so the status line at the bottom is never off the screen. */
+internal fun fitWindow(wanted: Dimension, usable: Dimension) =
+    Dimension(minOf(wanted.width, usable.width), minOf(wanted.height, usable.height))
+
 fun main() = application {
+    val usable = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.size }
+    val size = fitWindow(Dimension(1080, 740), usable)
     Window(
         onCloseRequest = ::exitApplication,
-        state = rememberWindowState(size = DpSize(1080.dp, 740.dp)),
+        state = rememberWindowState(size = DpSize(size.width.dp, size.height.dp), position = WindowPosition(Alignment.Center)),
         title = "Lickity Launcher",
         icon = LickityIcon,
     ) {
-        window.minimumSize = Dimension(820, 600)
+        window.minimumSize = fitWindow(Dimension(820, 600), usable)
         LauncherRoot()
     }
 }

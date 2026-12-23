@@ -1,8 +1,13 @@
 package dev.lickity.launcher
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.modpack.InstalledPack
@@ -11,6 +16,8 @@ import dev.lickity.launcher.modpack.PackFile
 import dev.lickity.launcher.mods.LocalMods
 import dev.lickity.launcher.pack.ModLoader
 import org.jetbrains.skia.EncodedImageFormat
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.awt.Dimension
 import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
@@ -68,6 +75,84 @@ class WindowTests {
             assertTrue(contrast(colors.onSurfaceVariant, colors.surfaceContainerHighest) >= 4.5f, "the big button while it is off")
         }
         assertTrue(contrast(OnHoney, Honey) >= 4.5f)
+    }
+
+    @Test
+    fun `the window fits a small screen`() {
+        assertEquals(Dimension(1080, 740), fitWindow(Dimension(1080, 740), Dimension(1920, 1040)))
+        assertEquals(Dimension(1080, 672), fitWindow(Dimension(1080, 740), Dimension(1280, 672)))
+    }
+
+    /** A window whose state the test changes. It compares pictures, because a scene does not give out its text. */
+    private class LiveWindow(start: WindowState, page: Page = Page.ENTRY) {
+        var refreshes = 0
+        var state by mutableStateOf(start)
+        private val actions = object : LauncherActions by NoActions {
+            override fun refreshLocalMods() { refreshes++ }
+        }
+        private var time = 0L
+        private val scene = ImageComposeScene(1080, 700, Density(1f)) {
+            LickityTheme(false) { LauncherScreen(state, actions, false, {}, page) }
+        }
+
+        fun picture(): List<Byte> {
+            repeat(20) { time += 100_000_000; scene.render(time) }
+            return scene.render(time).encodeToData(EncodedImageFormat.PNG)!!.bytes.toList()
+        }
+
+        fun click(x: Float, y: Float) {
+            for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                scene.sendPointerEvent(type, Offset(x, y))
+                picture()
+            }
+            // Off the control again, so its hover colour is not in the pictures.
+            scene.sendPointerEvent(PointerEventType.Move, Offset(700f, 450f))
+        }
+
+        fun scrollUp() = scene.sendPointerEvent(PointerEventType.Scroll, Offset(700f, 450f), scrollDelta = Offset(0f, -5f))
+    }
+
+    @Test
+    fun `mods are listed during the sign-in at startup, and again when it ends`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val window = LiveWindow(WindowState(busy = true))
+        window.picture()
+        assertEquals(1, window.refreshes)
+        window.state = signedIn
+        window.picture()
+        assertEquals(2, window.refreshes)
+    }
+
+    @Test
+    fun `an import shows its pack, also when that pack was already selected`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val broken = signedIn.copy(modpack = pack.copy(complete = false), modpacks = listOf(pack), mods = emptyList())
+        val imported = broken.copy(modpack = pack, importsDone = 1)
+        val window = LiveWindow(broken, Page.ADD_MODPACK)
+        val addPage = window.picture()
+        window.state = broken.copy(modpack = pack)
+        assertEquals(addPage, window.picture(), "nothing was imported yet")
+        window.state = imported
+        assertEquals(LiveWindow(imported).picture(), window.picture())
+    }
+
+    @Test
+    fun `the log follows the newest line, and stays put while an older one is read`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        fun lines(count: Int) = (0L until count).map { LogLine(it, "Line $it") }
+        val window = LiveWindow(signedIn.copy(log = lines(100)))
+        window.picture()
+        window.click(360f, 318f)
+        val at100 = window.picture()
+        window.state = signedIn.copy(log = lines(120))
+        val at120 = window.picture()
+        assertNotEquals(at100, at120, "the newest line is shown")
+
+        window.scrollUp()
+        val reading = window.picture()
+        assertNotEquals(at120, reading, "the list scrolled up")
+        window.state = signedIn.copy(log = lines(140))
+        assertEquals(reading, window.picture(), "the lines being read did not move")
     }
 
     /** Draws the window's pages to PNG files in LICKITY_SHOTS, to look at them without starting the launcher. */

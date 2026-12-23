@@ -86,8 +86,11 @@ data class WindowState(
     val canSignIn: Boolean = true,
     val signInCode: SignInCode? = null,
     val modsInstalled: Boolean = false,
-    val log: List<String> = emptyList(),
-    val mods: List<LocalMods.Entry> = emptyList(),
+    val log: List<LogLine> = emptyList(),
+    /** Null until the mods folder has been read. */
+    val mods: List<LocalMods.Entry>? = null,
+    /** How many packs have been imported in this window. */
+    val importsDone: Int = 0,
     /** The chosen imported pack, or null for Lickity's own pack. */
     val modpack: InstalledPack? = null,
     val modpacks: List<InstalledPack> = emptyList(),
@@ -138,12 +141,13 @@ private fun collect(model: LauncherModel, canSignIn: Boolean): WindowState {
     val mods by model.localMods.collectAsState()
     val modpack by model.modpack.collectAsState()
     val modpacks by model.modpacks.collectAsState()
+    val importsDone by model.importsDone.collectAsState()
     val pendingImport by model.pendingImport.collectAsState()
     val curseForgeKey by model.curseForgeKey.collectAsState()
     val settings by model.settings.collectAsState()
     val settingsNotice by model.settingsNotice.collectAsState()
     return WindowState(
-        status, busy, gameRunning, session?.username, canSignIn, signInCode, modsInstalled, log, mods, modpack, modpacks,
+        status, busy, gameRunning, session?.username, canSignIn, signInCode, modsInstalled, log, mods, importsDone, modpack, modpacks,
         pendingImport, curseForgeKey, settings, settingsNotice,
     )
 }
@@ -160,13 +164,16 @@ internal fun LauncherScreen(
     val entry = state.modpack?.id ?: state.settings.loader.name
 
     // An import selects its pack when it finishes, so the window shows it.
-    var shownEntry by remember { mutableStateOf(entry) }
-    LaunchedEffect(entry) {
-        if (entry != shownEntry) page = Page.ENTRY
-        shownEntry = entry
+    var shown by remember { mutableStateOf(entry to state.importsDone) }
+    LaunchedEffect(entry, state.importsDone) {
+        if (shown != entry to state.importsDone) page = Page.ENTRY
+        shown = entry to state.importsDone
     }
-    // Installing or updating mods changes the list as well.
-    LaunchedEffect(entry, page, state.busy) {
+    // Read at once, even while a sign-in is running. Read again when work ends, because it may have changed the mods.
+    LaunchedEffect(entry, page) {
+        if (page == Page.ENTRY) actions.refreshLocalMods()
+    }
+    LaunchedEffect(state.busy) {
         if (page == Page.ENTRY && !state.busy) actions.refreshLocalMods()
     }
 
