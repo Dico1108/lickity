@@ -518,10 +518,10 @@ private fun ModsPage(model: LauncherModel, mods: List<LocalMods.Entry>, busy: Bo
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = {
-                    chooseJar()?.let { jar -> model.changeLocalMods { dir, managed -> LocalMods.add(jar, dir, managed) } }
+                    chooseJar()?.let { file -> model.changeLocalMods { dir, managed -> LocalMods.addFile(file, dir, managed) } }
                 },
                 enabled = canChange,
-            ) { Text("Add a mod (.jar)") }
+            ) { Text("Add a mod (.jar or .zip)") }
             OutlinedButton(onClick = { model.refreshLocalMods() }, enabled = !busy) { Text("Refresh") }
         }
         if (mods.isEmpty()) {
@@ -561,10 +561,10 @@ private fun ModRow(mod: LocalMods.Entry, canChange: Boolean, onToggle: (Boolean)
     }
 }
 
-/** Asks for a .jar with the system file dialog. Returns null if the player cancels. */
+/** Asks for a mod .jar or .zip with the system file dialog. Returns null if the player cancels. */
 private fun chooseJar(): Path? {
-    val dialog = FileDialog(null as Frame?, "Choose a Fabric mod", FileDialog.LOAD)
-    dialog.setFilenameFilter { _, name -> name.endsWith(".jar", ignoreCase = true) }
+    val dialog = FileDialog(null as Frame?, "Choose a Fabric mod (.jar or .zip)", FileDialog.LOAD)
+    dialog.setFilenameFilter { _, name -> name.endsWith(".jar", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true) }
     dialog.isVisible = true
     val name = dialog.file ?: return null
     return File(dialog.directory, name).toPath()

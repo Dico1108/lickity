@@ -1,5 +1,6 @@
 package dev.lickity.launcher.mods
 
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -52,6 +53,79 @@ class LocalModsTests {
         val work = createTempDirectory("local-mods")
         val reason = refusedReason(LocalMods.add(plainJar(work, "plain.jar"), work.resolve("mods"), emptySet()))
         assertTrue(reason.contains("fabric.mod.json"))
+    }
+
+    private fun zipOf(dir: Path, name: String, entries: Map<String, ByteArray>): Path {
+        val zipPath = dir.resolve(name)
+        ZipOutputStream(Files.newOutputStream(zipPath)).use { zip ->
+            for ((entryName, bytes) in entries) {
+                zip.putNextEntry(ZipEntry(entryName))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return zipPath
+    }
+
+    @Test
+    fun aZipWithFabricJarsAddsThemAndSkipsOthers() {
+        val work = createTempDirectory("local-mods")
+        val modsDir = work.resolve("mods")
+        val fabric = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(ZipEntry("fabric.mod.json"))
+                zip.write("{}".toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        val plain = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+                zip.write("Manifest-Version: 1.0\n".toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        val zip = zipOf(
+            work,
+            "bundle.zip",
+            mapOf("good.jar" to fabric, "mods/also-good.jar" to fabric, "plain.jar" to plain, "deep/nested.jar" to fabric),
+        )
+        val result = LocalMods.addFile(zip, modsDir, emptySet())
+        assertIs<LocalMods.Result.Done>(result)
+        assertTrue(result.message.contains("good.jar"))
+        assertTrue(result.message.contains("also-good.jar"))
+        assertTrue(result.message.contains("plain.jar"))
+        assertEquals(
+            listOf("also-good.jar", "good.jar"),
+            LocalMods.list(modsDir, emptySet()).map { it.fileName },
+        )
+    }
+
+    @Test
+    fun aZipWithNoModJarsIsRefusedWithAModpackExplanation() {
+        val work = createTempDirectory("local-mods")
+        val zip = zipOf(work, "pack.zip", mapOf("manifest.json" to "{}".toByteArray(), "overrides/config.txt" to "x".toByteArray()))
+        val reason = refusedReason(LocalMods.addFile(zip, work.resolve("mods"), emptySet()))
+        assertTrue(reason.contains("modpack", ignoreCase = true))
+    }
+
+    @Test
+    fun aZipCannotOverwriteAPackModOrAnExistingLocalMod() {
+        val work = createTempDirectory("local-mods")
+        val modsDir = work.resolve("mods")
+        Files.createDirectories(modsDir)
+        val existing = modsDir.resolve("taken.jar").also { it.writeText("original") }
+        val fabric = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { zip ->
+                zip.putNextEntry(ZipEntry("fabric.mod.json"))
+                zip.write("{}".toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        val zip = zipOf(work, "bundle.zip", mapOf("taken.jar" to fabric))
+        val result = refusedReason(LocalMods.addFile(zip, modsDir, emptySet()))
+        assertTrue(result.contains("already"))
+        assertEquals("original", Files.readString(existing))
     }
 
     @Test

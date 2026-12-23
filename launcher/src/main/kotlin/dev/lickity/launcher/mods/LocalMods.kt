@@ -3,6 +3,7 @@ package dev.lickity.launcher.mods
 import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.io.isRegularFileChecked
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -20,6 +21,9 @@ object LocalMods {
 
     /** Larger than any mod in practice, and small enough that a bad file cannot fill the disk unnoticed. */
     private const val MAX_JAR_BYTES = 256L * 1024 * 1024
+
+    /** Upper bound on a .zip that is searched for mod jars. */
+    private const val MAX_ARCHIVE_BYTES = 512L * 1024 * 1024
 
     /** One mod in mods/. [managed] mods come from the pack and cannot be changed here. */
     data class Entry(val fileName: String, val enabled: Boolean, val managed: Boolean)
@@ -73,6 +77,89 @@ object LocalMods {
             Files.deleteIfExists(staging)
         }
         return Result.Done("Added $name.")
+    }
+
+    /** Adds a .jar directly, or every mod jar inside a .zip. */
+    fun addFile(source: Path, modsDir: Path, managedNames: Set<String>): Result {
+        val name = source.fileName?.toString() ?: return Result.Refused("That file has no name.")
+        return if (name.endsWith(".zip", ignoreCase = true)) addFromArchive(source, modsDir, managedNames) else add(source, modsDir, managedNames)
+    }
+
+    /**
+     * Adds the mod jars inside a .zip. Only jars at the top of the archive or directly in mods/ are considered; each one
+     * goes through [add], so the same checks apply (Fabric mod, safe name, no overwriting). Other files are ignored.
+     * Modpack archives that only list mods to download contain no jars and are refused with an explanation.
+     */
+    private fun addFromArchive(source: Path, modsDir: Path, managedNames: Set<String>): Result {
+        if (!isRegularFileChecked(source)) return Result.Refused("Choose a regular file, not a folder or link.")
+        if (Files.size(source) > MAX_ARCHIVE_BYTES) return Result.Refused("That zip is larger than 512 MB.")
+        val work = Files.createTempDirectory("lickity-import-")
+        val added = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
+        try {
+            ZipFile(source.toFile()).use { zip ->
+                val candidates = zip.entries().asSequence()
+                    .filter { !it.isDirectory && isModJarEntry(it.name) }
+                    .map { it.name }
+                    .toList()
+                if (candidates.isEmpty()) {
+                    return Result.Refused(
+                        "That zip has no mod .jar files. Modpack archives (.mrpack, CurseForge zips) usually list mods " +
+                            "to download instead of including them; download the individual .jar files.",
+                    )
+                }
+                for (entryName in candidates) {
+                    // The entry name is never used as a path; only the bare file name is, and add() checks it.
+                    val baseName = entryName.substringAfterLast('/')
+                    val extracted = work.resolve(baseName)
+                    try {
+                        val entry = zip.getEntry(entryName)
+                        zip.getInputStream(entry).use { copyLimited(it, extracted, MAX_JAR_BYTES) }
+                        when (val result = add(extracted, modsDir, managedNames)) {
+                            is Result.Done -> added += baseName
+                            is Result.Refused -> skipped += "$baseName (${result.reason})"
+                        }
+                    } catch (e: IOException) {
+                        skipped += "$baseName (could not be read)"
+                    } finally {
+                        Files.deleteIfExists(extracted)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            return Result.Refused("Could not read that zip.")
+        } finally {
+            Files.deleteIfExists(work)
+        }
+        if (added.isEmpty()) return Result.Refused("No mods were added. " + skipped.joinToString("; "))
+        val note = if (skipped.isEmpty()) "" else ". Skipped: ${skipped.joinToString("; ")}"
+        return Result.Done("Added ${added.joinToString(", ")}$note")
+    }
+
+    /** True for "x.jar" at the top of the archive or "mods/x.jar". Nested folders are not searched. */
+    private fun isModJarEntry(entryName: String): Boolean {
+        if (!entryName.endsWith(".jar", ignoreCase = true)) return false
+        val parts = entryName.split('/')
+        return when (parts.size) {
+            1 -> true
+            2 -> parts[0] == "mods"
+            else -> false
+        }
+    }
+
+    /** Copies [input] to [target], failing if more than [limit] bytes arrive, so a zip cannot fill the disk. */
+    private fun copyLimited(input: InputStream, target: Path, limit: Long) {
+        var total = 0L
+        Files.newOutputStream(target).use { out ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > limit) throw IOException("Entry is larger than the limit.")
+                out.write(buffer, 0, read)
+            }
+        }
     }
 
     /** Turns a local mod on or off by renaming its jar. Pack mods are refused. */
