@@ -25,7 +25,8 @@ import kotlin.math.abs
  * Builds the game command line and starts the game.
  *
  * The argument order is: java, memory flags, the user's JVM flags, Mojang's JVM arguments (classpath and
- * natives), the main class, then Mojang's game arguments. Mojang's rules and placeholders are applied by [Rules].
+ * natives), the loader's JVM arguments, the loader's main class, then Mojang's and the loader's game arguments.
+ * Mojang's rules and placeholders are applied by [Rules].
  */
 object GameLauncher {
     private const val LAUNCHER_NAME = "lickity"
@@ -70,7 +71,7 @@ object GameLauncher {
     ): List<String> {
         val vars = mapOf(
             "auth_player_name" to session.username,
-            "version_name" to game.fabric.id,
+            "version_name" to game.loader.id,
             "game_directory" to game.gameDir.toAbsolutePath().toString(),
             "assets_root" to game.assetsDir.toAbsolutePath().toString(),
             "assets_index_name" to game.vanilla.assetIndex.id,
@@ -87,6 +88,8 @@ object GameLauncher {
             "launcher_name" to LAUNCHER_NAME,
             "launcher_version" to LAUNCHER_VERSION,
             "classpath" to game.classpath.joinToString(java.io.File.pathSeparator) { it.toAbsolutePath().toString() },
+            "classpath_separator" to java.io.File.pathSeparator,
+            "library_directory" to game.librariesDir.toAbsolutePath().toString(),
             "resolution_width" to "854",
             "resolution_height" to "480",
         )
@@ -97,8 +100,10 @@ object GameLauncher {
         cmd += "-Xmx${memory}M"
         cmd += settings.jvmOptionTokens()
         cmd += Rules.flattenArguments(game.vanilla.arguments?.jvm.orEmpty(), vars)
-        cmd += game.fabric.mainClass
+        cmd += Rules.flattenArguments(game.loader.arguments.jvm, vars)
+        cmd += game.loader.mainClass
         cmd += Rules.flattenArguments(game.vanilla.arguments?.game.orEmpty(), vars)
+        cmd += Rules.flattenArguments(game.loader.arguments.game, vars)
         return cmd
     }
 

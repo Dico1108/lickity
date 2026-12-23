@@ -77,6 +77,16 @@ data class Rule(
 @Serializable
 data class OsRule(val name: String? = null, val arch: String? = null, val version: String? = null)
 
+/**
+ * What a mod loader adds to the vanilla version when the game starts: its own version name and main class, plus
+ * arguments that follow Mojang's.
+ */
+data class LoaderProfile(
+    val id: String,
+    val mainClass: String,
+    val arguments: Arguments = Arguments(),
+)
+
 /** The Fabric loader profile (meta.fabricmc.net), merged on top of the vanilla version. */
 @Serializable
 data class FabricProfile(
@@ -85,3 +95,38 @@ data class FabricProfile(
     val mainClass: String,
     val libraries: List<Library> = emptyList(),
 )
+
+/** The version file inside the NeoForge installer (version.json), merged on top of the vanilla version. */
+@Serializable
+data class NeoForgeVersion(
+    val id: String,
+    val inheritsFrom: String,
+    val mainClass: String,
+    val arguments: Arguments = Arguments(),
+    val libraries: List<Library> = emptyList(),
+)
+
+/**
+ * The steps the NeoForge installer runs (install_profile.json). [data] values are Maven coordinates in brackets,
+ * literals in single quotes, or paths of files inside the installer.
+ */
+@Serializable
+data class NeoForgeInstallProfile(
+    val version: String,
+    val minecraft: String,
+    val data: Map<String, SidedValue> = emptyMap(),
+    val processors: List<Processor> = emptyList(),
+    val libraries: List<Library> = emptyList(),
+) {
+    @Serializable
+    data class SidedValue(val client: String, val server: String)
+
+    /** One step: a Java program from [libraries], run with [args]. No [sides] means every side. */
+    @Serializable
+    data class Processor(
+        val jar: String,
+        val classpath: List<String> = emptyList(),
+        val args: List<String> = emptyList(),
+        val sides: List<String>? = null,
+    )
+}

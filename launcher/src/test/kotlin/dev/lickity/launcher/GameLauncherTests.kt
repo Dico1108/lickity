@@ -4,9 +4,12 @@ import dev.lickity.launcher.auth.MicrosoftAuth
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.install.InstalledGame
 import dev.lickity.launcher.launch.GameLauncher
-import dev.lickity.launcher.mojang.FabricProfile
+import dev.lickity.launcher.mojang.Arguments
+import dev.lickity.launcher.mojang.LoaderProfile
 import dev.lickity.launcher.mojang.VersionJson
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,17 +50,15 @@ class GameLauncherTests {
         }
     """.trimIndent()
 
-    private fun game(): InstalledGame {
+    private val fabric = LoaderProfile("fabric-loader-0.20.1-1.21.1", "net.fabricmc.loader.impl.launch.knot.KnotClient")
+
+    private fun game(loader: LoaderProfile = fabric): InstalledGame {
         val vanilla = json.decodeFromString(VersionJson.serializer(), versionJson)
-        val fabric = FabricProfile(
-            id = "fabric-loader-0.20.1-1.21.1",
-            inheritsFrom = "1.21.1",
-            mainClass = "net.fabricmc.loader.impl.launch.knot.KnotClient",
-        )
         return InstalledGame(
             vanilla = vanilla,
-            fabric = fabric,
+            loader = loader,
             classpath = listOf(Path.of("libs", "a.jar"), Path.of("client.jar")),
+            librariesDir = Path.of("libraries"),
             natives = Path.of("natives"),
             assetsDir = Path.of("assets"),
             gameDir = Path.of("game"),
@@ -91,6 +92,36 @@ class GameLauncherTests {
         val cpIndex = cmd.indexOf("-cp")
         assertTrue(cmd[cpIndex + 1].contains("a.jar"))
         assertTrue(cmd[cpIndex + 1].contains("client.jar"))
+    }
+
+    @Test
+    fun loaderArgumentsFollowMojangsAndArePlacedAroundTheMainClass() {
+        fun args(vararg values: String) = values.map { JsonPrimitive(it) }
+        val neoForge = LoaderProfile(
+            id = "neoforge-21.1.268",
+            mainClass = "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            arguments = Arguments(
+                game = args("--launchTarget", "forgeclient"),
+                jvm = args(
+                    "-DignoreList=client-extra,${'$'}{version_name}.jar",
+                    "-DlibraryDirectory=${'$'}{library_directory}",
+                    "-p",
+                    "${'$'}{library_directory}/a.jar${'$'}{classpath_separator}${'$'}{library_directory}/b.jar",
+                ),
+            ),
+        )
+        val cmd = GameLauncher.buildCommand(Path.of("java"), game(neoForge), LauncherSettings(),
+            MicrosoftAuth.Session("Steve", "8f5b5f5a-1c2d-4e3f-9a0b-1c2d3e4f5a6b", "tok"))
+
+        assertFalse(cmd.any { it.contains("\${") }, "unresolved placeholder in $cmd")
+        val libraries = Path.of("libraries").toAbsolutePath().toString()
+        val main = cmd.indexOf(neoForge.mainClass)
+        assertTrue("-DignoreList=client-extra,neoforge-21.1.268.jar" in cmd.take(main))
+        assertTrue("-DlibraryDirectory=$libraries" in cmd.take(main))
+        assertEquals("$libraries/a.jar${File.pathSeparator}$libraries/b.jar", cmd[cmd.indexOf("-p") + 1])
+        assertTrue(cmd.indexOf("-p") in (cmd.indexOf("-cp") + 1) until main)
+        assertEquals("neoforge-21.1.268", cmd[cmd.indexOf("--version") + 1])
+        assertEquals(listOf("--launchTarget", "forgeclient"), cmd.takeLast(2))
     }
 
     @Test

@@ -101,6 +101,8 @@ option written as one piece, such as `-Dname=value`, is shown whole:
 - native library folders: `-Djava.library.path`, `-Djna.boot.library.path`, `-Djna.library.path`, `-Dorg.lwjgl.*`, `-Dsun.boot.*`
 - the JVM compiler interface (JVMCI), which with native-library mode on loads a library from the folder that `-XX:JVMCILibPath` names: any option whose text contains `JVMCI` (for example `-XX:+EnableJVMCI` or `-XX:JVMCILibPath=…`), and `-Djdk.vm.ci.*` and `-Djdk.internal.vm.ci.*`
 - all Fabric settings, including the mods folder, extra mods, and the game jar path: `-Dfabric.*`
+- NeoForge settings that change which mods or code are loaded: `-Dfml.*`, `-Dbsl.*`, `-DlegacyClassPath*`,
+  `-DignoreList`, `-DmergeModules`, and `-DlibraryDirectory`
 - the Java home, trust store, and security settings: `-Djava.home`, `-Djavax.net.ssl.trustStore`, `-Djava.security.properties`, `-Djava.system.class.loader`
 - code loaded from a URL or by name: RMI codebases (`-Djava.rmi.*`), JNDI lookups (`-Dcom.sun.jndi.*`), and log4j lookups and configuration (`-Dlog4j*`)
 - Mojang's service hosts, which would send the sign-in token to another server: `-Dminecraft.api.*`

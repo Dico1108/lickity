@@ -10,6 +10,13 @@ base {
     archivesName = project.archives_base_name
 }
 
+sourceSets {
+    main {
+        // Loader-neutral classes, also compiled by ../core-mod-neoforge.
+        java.srcDir 'src/shared/java'
+    }
+}
+
 repositories {
     // Fabric's Maven is declared in settings.gradle (pluginManagement).
     // Fabric API and Loader are resolved from it as well.

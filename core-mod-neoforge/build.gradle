@@ -1,0 +1,66 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+// The Fabric build next to this one. Its loader-neutral code and its assets are reused from there.
+def fabricMod = file('../core-mod')
+
+sourceSets {
+    main {
+        java {
+            srcDir new File(fabricMod, 'src/shared/java')
+        }
+        resources {
+            // Language file and mixin configs. Only the Fabric manifest does not belong in this jar.
+            srcDir new File(fabricMod, 'src/main/resources')
+            exclude 'fabric.mod.json'
+        }
+    }
+}
+
+neoForge {
+    version = project.neoforge_version
+
+    runs {
+        client {
+            client()
+        }
+    }
+
+    mods {
+        lickity_core {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+processResources {
+    inputs.property "version", project.version
+    filesMatching("META-INF/neoforge.mods.toml") {
+        expand "version": project.version
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 21
+}
+
+jar {
+    from(rootProject.file("../LICENSE")) {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}

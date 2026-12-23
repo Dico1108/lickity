@@ -1,5 +1,6 @@
 package dev.lickity.launcher.mods
 
+import dev.lickity.launcher.pack.ModLoader
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,7 +44,7 @@ class LocalModsTests {
     fun aFabricJarIsAddedAsAnEnabledLocalMod() {
         val work = createTempDirectory("local-mods")
         val modsDir = work.resolve("mods")
-        val result = LocalMods.add(fabricJar(work, "my-mod.jar"), modsDir, emptySet())
+        val result = LocalMods.add(fabricJar(work, "my-mod.jar"), modsDir, emptySet(), ModLoader.FABRIC)
         assertIs<LocalMods.Result.Done>(result)
         assertEquals(listOf(LocalMods.Entry("my-mod.jar", enabled = true, managed = false)), LocalMods.list(modsDir, emptySet()))
     }
@@ -51,8 +52,49 @@ class LocalModsTests {
     @Test
     fun aJarWithoutFabricModJsonIsRefused() {
         val work = createTempDirectory("local-mods")
-        val reason = refusedReason(LocalMods.add(plainJar(work, "plain.jar"), work.resolve("mods"), emptySet()))
+        val reason = refusedReason(LocalMods.add(plainJar(work, "plain.jar"), work.resolve("mods"), emptySet(), ModLoader.FABRIC))
         assertTrue(reason.contains("fabric.mod.json"))
+    }
+
+    @Test
+    fun aModForTheOtherLoaderIsRefusedAndTheMessageNamesBoth() {
+        val work = createTempDirectory("local-mods")
+        val neoForge = zipOf(work, "neo.jar", mapOf("META-INF/neoforge.mods.toml" to ByteArray(0)))
+        val onFabric = refusedReason(LocalMods.add(neoForge, work.resolve("mods"), emptySet(), ModLoader.FABRIC))
+        assertTrue(onFabric.contains("That is a NeoForge mod") && onFabric.contains("Fabric is selected"), onFabric)
+
+        val onNeoForge = refusedReason(LocalMods.add(fabricJar(work, "fab.jar"), work.resolve("mods"), emptySet(), ModLoader.NEOFORGE))
+        assertTrue(onNeoForge.contains("That is a Fabric mod") && onNeoForge.contains("NeoForge is selected"), onNeoForge)
+        assertTrue(LocalMods.list(work.resolve("mods"), emptySet()).isEmpty())
+    }
+
+    @Test
+    fun neoForgeAcceptsItsModsLibrariesAndJarsMadeForBothLoaders() {
+        val work = createTempDirectory("local-mods")
+        val library = "Manifest-Version: 1.0\r\nFMLModType: LIBRARY\r\n\r\n".toByteArray()
+        val jars = listOf(
+            zipOf(work, "mod.jar", mapOf("META-INF/neoforge.mods.toml" to ByteArray(0))),
+            zipOf(work, "library.jar", mapOf("META-INF/MANIFEST.MF" to library)),
+            zipOf(work, "both.jar", mapOf("fabric.mod.json" to ByteArray(0), "META-INF/neoforge.mods.toml" to ByteArray(0))),
+        )
+        for (jar in jars) assertIs<LocalMods.Result.Done>(LocalMods.add(jar, work.resolve("mods"), emptySet(), ModLoader.NEOFORGE))
+        assertIs<LocalMods.Result.Done>(LocalMods.add(jars[2], work.resolve("fabric"), emptySet(), ModLoader.FABRIC))
+    }
+
+    @Test
+    fun aFabricModWithAManifestJavaCannotParseIsStillAccepted() {
+        val work = createTempDirectory("local-mods")
+        val manifest = "Manifest-Version: 1.0\nBuilt By: me\n".toByteArray()
+        val jar = zipOf(work, "odd.jar", mapOf("fabric.mod.json" to ByteArray(0), "META-INF/MANIFEST.MF" to manifest))
+        assertIs<LocalMods.Result.Done>(LocalMods.add(jar, work.resolve("mods"), emptySet(), ModLoader.FABRIC))
+    }
+
+    @Test
+    fun aModForOldForgeIsRefusedOnNeoForge() {
+        val work = createTempDirectory("local-mods")
+        val old = zipOf(work, "old.jar", mapOf("META-INF/mods.toml" to ByteArray(0)))
+        val reason = refusedReason(LocalMods.add(old, work.resolve("mods"), emptySet(), ModLoader.NEOFORGE))
+        assertTrue(reason.contains("not a NeoForge mod"), reason)
     }
 
     private fun zipOf(dir: Path, name: String, entries: Map<String, ByteArray>): Path {
@@ -90,7 +132,7 @@ class LocalModsTests {
             "bundle.zip",
             mapOf("good.jar" to fabric, "mods/also-good.jar" to fabric, "plain.jar" to plain, "deep/nested.jar" to fabric),
         )
-        val result = LocalMods.addFile(zip, modsDir, emptySet())
+        val result = LocalMods.addFile(zip, modsDir, emptySet(), ModLoader.FABRIC)
         assertIs<LocalMods.Result.Done>(result)
         assertTrue(result.message.contains("good.jar"))
         assertTrue(result.message.contains("also-good.jar"))
@@ -105,7 +147,7 @@ class LocalModsTests {
     fun aZipWithNoModJarsIsRefusedWithAModpackExplanation() {
         val work = createTempDirectory("local-mods")
         val zip = zipOf(work, "pack.zip", mapOf("manifest.json" to "{}".toByteArray(), "overrides/config.txt" to "x".toByteArray()))
-        val reason = refusedReason(LocalMods.addFile(zip, work.resolve("mods"), emptySet()))
+        val reason = refusedReason(LocalMods.addFile(zip, work.resolve("mods"), emptySet(), ModLoader.FABRIC))
         assertTrue(reason.contains("modpack", ignoreCase = true))
     }
 
@@ -123,7 +165,7 @@ class LocalModsTests {
             }
         }.toByteArray()
         val zip = zipOf(work, "bundle.zip", mapOf("taken.jar" to fabric))
-        val result = refusedReason(LocalMods.addFile(zip, modsDir, emptySet()))
+        val result = refusedReason(LocalMods.addFile(zip, modsDir, emptySet(), ModLoader.FABRIC))
         assertTrue(result.contains("already"))
         assertEquals("original", Files.readString(existing))
     }
@@ -132,14 +174,14 @@ class LocalModsTests {
     fun aNonJarFileIsRefused() {
         val work = createTempDirectory("local-mods")
         val text = work.resolve("notes.txt").also { it.writeText("hi") }
-        refusedReason(LocalMods.add(text, work.resolve("mods"), emptySet()))
+        refusedReason(LocalMods.add(text, work.resolve("mods"), emptySet(), ModLoader.FABRIC))
     }
 
     @Test
     fun aNameUsedByAPackModIsRefused() {
         val work = createTempDirectory("local-mods")
         val reason = refusedReason(
-            LocalMods.add(fabricJar(work, "sodium.jar"), work.resolve("mods"), setOf("sodium.jar")),
+            LocalMods.add(fabricJar(work, "sodium.jar"), work.resolve("mods"), setOf("sodium.jar"), ModLoader.FABRIC),
         )
         assertTrue(reason.contains("pack mod"))
     }
@@ -148,15 +190,15 @@ class LocalModsTests {
     fun anExistingNameIsNotOverwritten() {
         val work = createTempDirectory("local-mods")
         val modsDir = work.resolve("mods")
-        LocalMods.add(fabricJar(work, "dup.jar"), modsDir, emptySet())
-        refusedReason(LocalMods.add(fabricJar(work, "dup.jar"), modsDir, emptySet()))
+        LocalMods.add(fabricJar(work, "dup.jar"), modsDir, emptySet(), ModLoader.FABRIC)
+        refusedReason(LocalMods.add(fabricJar(work, "dup.jar"), modsDir, emptySet(), ModLoader.FABRIC))
     }
 
     @Test
     fun aDisabledLocalModKeepsItsJarUnderADisabledName() {
         val work = createTempDirectory("local-mods")
         val modsDir = work.resolve("mods")
-        LocalMods.add(fabricJar(work, "toggle.jar"), modsDir, emptySet())
+        LocalMods.add(fabricJar(work, "toggle.jar"), modsDir, emptySet(), ModLoader.FABRIC)
 
         assertIs<LocalMods.Result.Done>(LocalMods.setEnabled(modsDir, "toggle.jar", enabled = false, managedNames = emptySet()))
         assertTrue(Files.exists(modsDir.resolve("toggle.jar.disabled")))
@@ -190,7 +232,7 @@ class LocalModsTests {
     fun aLocalModCanBeRemoved() {
         val work = createTempDirectory("local-mods")
         val modsDir = work.resolve("mods")
-        LocalMods.add(fabricJar(work, "gone.jar"), modsDir, emptySet())
+        LocalMods.add(fabricJar(work, "gone.jar"), modsDir, emptySet(), ModLoader.FABRIC)
         assertIs<LocalMods.Result.Done>(LocalMods.remove(modsDir, "gone.jar", emptySet()))
         assertFalse(Files.exists(modsDir.resolve("gone.jar")))
     }

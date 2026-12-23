@@ -63,8 +63,8 @@ JVM startup. Use the flags in [JVM_FLAGS.md](JVM_FLAGS.md), without `-XX:+Always
 ## Not measured
 
 - **In-game performance.** FPS, frame time, tick time, and world load time have not been measured, before
-  or after this change. Starting the game needs a signed-in Microsoft account, and no test here used an
-  offline session to get around sign-in.
+  or after this change. The game has only been started to the title screen, with a placeholder account in
+  Minecraft's demo mode. Playing in a world needs a signed-in Microsoft account, which was not available.
 - **Launcher-to-game startup.** The time from pressing Play to the title screen has not been measured.
 - **Gameplay speed-up.** The project goal was a 10x speed-up in startup and gameplay. These measurements
   do not show that. The install step is about 3x faster. The JVM figure is about 6x faster, but it times

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.darkColorScheme
@@ -19,6 +20,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -35,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
@@ -49,6 +52,7 @@ import dev.lickity.launcher.install.GameInstaller
 import dev.lickity.launcher.launch.GameLauncher
 import dev.lickity.launcher.launch.LaunchClaim
 import dev.lickity.launcher.mods.LocalMods
+import dev.lickity.launcher.pack.ModLoader
 import dev.lickity.launcher.pack.PackManifest
 import dev.lickity.launcher.runtime.JavaRuntime
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +85,9 @@ private const val LOG_REFRESH_MS = 250L
 private const val OTHER_WINDOW_MESSAGE =
     "Another Lickity window is busy with this game folder, or Minecraft is still closing. Wait a moment, then try again."
 
+/** Shown when another window is installing for the other mod loader. Both loaders share Java and Minecraft's files. */
+private const val OTHER_INSTALL_MESSAGE = "Another Lickity window is installing files. Wait until it finishes, then try again."
+
 /** UI-facing state. Flows are thread-safe, so background work can update them directly. */
 class LauncherModel(private val scope: CoroutineScope) {
     private val _status = MutableStateFlow("Sign in to start.")
@@ -96,10 +103,6 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val _session = MutableStateFlow<MicrosoftAuth.Session?>(null)
     val session: StateFlow<MicrosoftAuth.Session?> = _session.asStateFlow()
 
-    private val _modsInstalled = MutableStateFlow(GameInstaller.modsPresent())
-    /** True once the user has installed the mods for this instance. */
-    val modsInstalled: StateFlow<Boolean> = _modsInstalled.asStateFlow()
-
     private val _localMods = MutableStateFlow<List<LocalMods.Entry>>(emptyList())
     /** The mods in the game folder, pack and local, for the Mods tab. Reload with [refreshLocalMods]. */
     val localMods: StateFlow<List<LocalMods.Entry>> = _localMods.asStateFlow()
@@ -113,6 +116,13 @@ class LauncherModel(private val scope: CoroutineScope) {
     private val loadedSettings = SettingsStore.loadWithNotice()
     private val _settings = MutableStateFlow(loadedSettings.settings)
     val settings: StateFlow<LauncherSettings> = _settings.asStateFlow()
+
+    /** The chosen mod loader's game folder. The choice cannot change while work or a game is running. */
+    private val gameDir: Path get() = AppPaths.gameDir(_settings.value.loader)
+
+    private val _modsInstalled = MutableStateFlow(GameInstaller.modsPresent(gameDir))
+    /** True once the user has installed the pack mods for the chosen loader. */
+    val modsInstalled: StateFlow<Boolean> = _modsInstalled.asStateFlow()
 
     private val _settingsNotice = MutableStateFlow(loadedSettings.notice)
     /** Shown next to Save on the Settings page. Cleared when a setting changes. */
@@ -129,20 +139,20 @@ class LauncherModel(private val scope: CoroutineScope) {
             }
         }
         // Crash reports from earlier sessions can hold an access token. Clean them once, off the UI thread.
-        scope.launch(Dispatchers.IO) { redactCrashReportsIfIdle() }
+        scope.launch(Dispatchers.IO) { ModLoader.entries.forEach { redactCrashReportsIfIdle(AppPaths.gameDir(it)) } }
     }
 
     /**
-     * Cleans the crash reports in the game folder. It runs only while this window can take the folder's claim and no game
+     * Cleans the crash reports in [gameDir]. It runs only while this window can take the folder's claim and no game
      * is running there. A game that a closed window left running holds no claim, so its lock is checked as well. A game
      * that is starting or running is never rewritten underneath.
      */
-    private fun redactCrashReportsIfIdle() {
-        if (!Files.isDirectory(AppPaths.gameDir)) return
-        val claim = runCatching { LaunchClaim.tryAcquire(AppPaths.gameDir) }.getOrNull() ?: return
+    private fun redactCrashReportsIfIdle(gameDir: Path) {
+        if (!Files.isDirectory(gameDir)) return
+        val claim = runCatching { LaunchClaim.tryAcquire(gameDir) }.getOrNull() ?: return
         try {
-            if (GameLauncher.isGameRunning(AppPaths.gameDir)) return
-            GameLauncher.redactCrashReports(AppPaths.gameDir)
+            if (GameLauncher.isGameRunning(gameDir)) return
+            GameLauncher.redactCrashReports(gameDir)
         } finally {
             claim.release()
         }
@@ -153,15 +163,46 @@ class LauncherModel(private val scope: CoroutineScope) {
      * player must close the game there. Otherwise the other window is installing, so waiting is the right advice.
      */
     private fun busyMessage(): String =
-        if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+        if (GameLauncher.isGameRunning(gameDir)) {
             "Minecraft is running from another Lickity window. Close it there, then try again."
         } else {
             OTHER_WINDOW_MESSAGE
         }
 
+    /**
+     * The claim on the data folder. Each loader has its own game folder and claim, but Java, Minecraft's files, and the
+     * record of verified files are shared, so only one window may install at a time. Returns null, with a message in the
+     * window, if another window holds it.
+     */
+    private fun claimSharedFiles(): LaunchClaim? =
+        LaunchClaim.tryAcquire(AppPaths.dataDir) ?: run {
+            status(OTHER_INSTALL_MESSAGE)
+            null
+        }
+
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         _settings.update(transform)
         _settingsNotice.value = null
+    }
+
+    /**
+     * Switches the mod loader. The choice is saved at once, because the rest of the window follows it. Other settings that
+     * were changed but not saved stay unsaved.
+     */
+    fun selectLoader(loader: ModLoader) {
+        if (_busy.value || _gameRunning.value || loader == _settings.value.loader) return
+        _settings.update { it.copy(loader = loader) }
+        _modsInstalled.value = GameInstaller.modsPresent(gameDir)
+        // The list belongs to the other loader's folder until it is read again.
+        _localMods.value = emptyList()
+        try {
+            SettingsStore.saveLoader(loader)
+        } catch (e: Exception) {
+            Diagnostics.record("save mod loader", e)
+            status("${loader.displayName} is selected, but the choice could not be saved for next time.")
+            return
+        }
+        status("${loader.displayName} is selected. It has its own mods, worlds, and options.")
     }
 
     fun saveSettings() {
@@ -246,19 +287,21 @@ class LauncherModel(private val scope: CoroutineScope) {
         _busy.value = true
         scope.launch(Dispatchers.IO) {
             var claim: LaunchClaim? = null
+            var installClaim: LaunchClaim? = null
             try {
                 // The claim keeps another window from changing the mods, or starting Minecraft, at the same time.
-                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                val acquired = LaunchClaim.tryAcquire(gameDir)
                 if (acquired == null) {
                     status(busyMessage())
                     return@launch
                 }
                 claim = acquired
-                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                if (GameLauncher.isGameRunning(gameDir)) {
                     status("Close Minecraft before changing mods.")
                     return@launch
                 }
-                val pack = PackManifest.load()
+                val pack = PackManifest.load(_settings.value.loader)
+                installClaim = claimSharedFiles() ?: return@launch
                 GameInstaller(pack, ::status).installMods(_settings.value)
                 _modsInstalled.value = true
                 status("Mods installed.")
@@ -266,6 +309,7 @@ class LauncherModel(private val scope: CoroutineScope) {
                 Diagnostics.record("install mods", e)
                 status("Could not install mods: ${friendly(e)}")
             } finally {
+                installClaim?.release()
                 claim?.release()
                 _busy.value = false
             }
@@ -284,8 +328,10 @@ class LauncherModel(private val scope: CoroutineScope) {
     fun refreshLocalMods() {
         scope.launch(Dispatchers.IO) {
             try {
-                val modsDir = AppPaths.gameDir.resolve("mods")
-                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(AppPaths.gameDir))
+                // Read once, so the folder and the pack's list always belong to the same loader.
+                val dir = gameDir
+                val modsDir = dir.resolve("mods")
+                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(dir))
             } catch (e: Exception) {
                 Diagnostics.record("list mods", e)
                 status("Could not read the mods folder: ${friendly(e)}")
@@ -304,22 +350,22 @@ class LauncherModel(private val scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             var claim: LaunchClaim? = null
             try {
-                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                val acquired = LaunchClaim.tryAcquire(gameDir)
                 if (acquired == null) {
                     status(busyMessage())
                     return@launch
                 }
                 claim = acquired
-                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                if (GameLauncher.isGameRunning(gameDir)) {
                     status("Close Minecraft before changing mods.")
                     return@launch
                 }
-                val modsDir = AppPaths.gameDir.resolve("mods")
-                when (val result = action(modsDir, GameInstaller.managedNames(AppPaths.gameDir))) {
+                val modsDir = gameDir.resolve("mods")
+                when (val result = action(modsDir, GameInstaller.managedNames(gameDir))) {
                     is LocalMods.Result.Done -> status(result.message)
                     is LocalMods.Result.Refused -> status(result.reason)
                 }
-                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(AppPaths.gameDir))
+                _localMods.value = LocalMods.list(modsDir, GameInstaller.managedNames(gameDir))
             } catch (e: Exception) {
                 Diagnostics.record("change mods", e)
                 status("Could not change mods: ${friendly(e)}")
@@ -343,25 +389,28 @@ class LauncherModel(private val scope: CoroutineScope) {
         _busy.value = true
         scope.launch(Dispatchers.IO) {
             var claim: LaunchClaim? = null
+            var installClaim: LaunchClaim? = null
             // Set once the game has taken the claim. Until then this window releases it on the way out.
             var handedToGame = false
             try {
                 // Taken before anything else, so two windows can never prepare or start Minecraft in one folder at once.
-                val acquired = LaunchClaim.tryAcquire(AppPaths.gameDir)
+                val acquired = LaunchClaim.tryAcquire(gameDir)
                 if (acquired == null) {
                     status(busyMessage())
                     return@launch
                 }
                 claim = acquired
                 // This launcher only knows the games it started, so a game from another launcher window is checked for here.
-                if (GameLauncher.isGameRunning(AppPaths.gameDir)) {
+                if (GameLauncher.isGameRunning(gameDir)) {
                     status("Minecraft is already running, or its lock file cannot be read. Close Minecraft before starting another copy.")
                     return@launch
                 }
-                val pack = PackManifest.load()
+                val pack = PackManifest.load(_settings.value.loader)
+                installClaim = claimSharedFiles() ?: return@launch
                 val javaExe = JavaRuntime.ensureInstalled(::status)
                 // Checks everything again. After the first run this is quick, and any damaged or missing file is repaired.
-                val game = GameInstaller(pack, ::status).install(_settings.value)
+                val game = GameInstaller(pack, ::status).install(_settings.value, javaExe)
+                installClaim.release()
                 val left = _settings.value.removedJvmOptions()
                 if (left.isNotEmpty()) appendLog("Left out of the JVM options: ${left.joinToString(" ")}")
                 val command = GameLauncher.buildCommand(javaExe, game, _settings.value, session)
@@ -379,6 +428,7 @@ class LauncherModel(private val scope: CoroutineScope) {
                 Diagnostics.record("play", e)
                 status("Could not start: ${friendly(e)}")
             } finally {
+                installClaim?.release()
                 if (!handedToGame) claim?.release()
                 _busy.value = false
             }
@@ -426,6 +476,7 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
     val instructions by model.deviceInstructions.collectAsState()
     val log by model.log.collectAsState()
     val localMods by model.localMods.collectAsState()
+    val settings by model.settings.collectAsState()
     // Read once: the client ID comes from the environment, the built-in value, or local.properties at launch.
     val signInConfigured = remember { AzureConfig.clientId() != null }
 
@@ -462,6 +513,7 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    LoaderChoice(settings.loader, enabled = !busy && !gameRunning, onSelect = model::selectLoader)
                     Surface(
                         tonalElevation = 2.dp,
                         shape = MaterialTheme.shapes.medium,
@@ -497,7 +549,7 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                         items(log) { line -> Text(line, fontSize = 12.sp) }
                     }
                 }
-                Page.Mods -> ModsPage(model, localMods, busy, gameRunning)
+                Page.Mods -> ModsPage(model, settings.loader, localMods, busy, gameRunning)
                 Page.Settings -> SettingsPanel(model)
             }
         }
@@ -505,11 +557,42 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
     }
 }
 
+/** Chooses between the mod loaders. Each has its own game folder, so switching never mixes their mods. */
 @Composable
-private fun ModsPage(model: LauncherModel, mods: List<LocalMods.Entry>, busy: Boolean, gameRunning: Boolean) {
+private fun LoaderChoice(selected: ModLoader, enabled: Boolean, onSelect: (ModLoader) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Mod loader", modifier = Modifier.padding(end = 8.dp))
+        ModLoader.entries.forEach { loader ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .selectable(
+                        selected = loader == selected,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(loader) },
+                    )
+                    .padding(end = 16.dp),
+            ) {
+                // The whole row is the button, so the label can be clicked too.
+                RadioButton(selected = loader == selected, onClick = null, enabled = enabled, modifier = Modifier.padding(8.dp))
+                Text(loader.displayName)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModsPage(
+    model: LauncherModel,
+    loader: ModLoader,
+    mods: List<LocalMods.Entry>,
+    busy: Boolean,
+    gameRunning: Boolean,
+) {
     val canChange = !busy && !gameRunning
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Mods in your game folder", fontSize = 20.sp)
+        Text("Mods in your ${loader.displayName} game folder", fontSize = 20.sp)
         Text(
             "Mods you add run with the same access as Minecraft. Only add mods you trust, from their official source.",
             fontSize = 12.sp,
@@ -518,7 +601,9 @@ private fun ModsPage(model: LauncherModel, mods: List<LocalMods.Entry>, busy: Bo
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = {
-                    chooseJar()?.let { file -> model.changeLocalMods { dir, managed -> LocalMods.addFile(file, dir, managed) } }
+                    chooseJar(loader)?.let { file ->
+                        model.changeLocalMods { dir, managed -> LocalMods.addFile(file, dir, managed, loader) }
+                    }
                 },
                 enabled = canChange,
             ) { Text("Add a mod (.jar or .zip)") }
@@ -562,8 +647,8 @@ private fun ModRow(mod: LocalMods.Entry, canChange: Boolean, onToggle: (Boolean)
 }
 
 /** Asks for a mod .jar or .zip with the system file dialog. Returns null if the player cancels. */
-private fun chooseJar(): Path? {
-    val dialog = FileDialog(null as Frame?, "Choose a Fabric mod (.jar or .zip)", FileDialog.LOAD)
+private fun chooseJar(loader: ModLoader): Path? {
+    val dialog = FileDialog(null as Frame?, "Choose a ${loader.displayName} mod (.jar or .zip)", FileDialog.LOAD)
     dialog.setFilenameFilter { _, name -> name.endsWith(".jar", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true) }
     dialog.isVisible = true
     val name = dialog.file ?: return null

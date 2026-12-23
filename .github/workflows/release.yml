@@ -31,6 +31,10 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         working-directory: core-mod
         run: ./gradlew build --no-daemon
+      - name: Build core-mod for NeoForge
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: core-mod-neoforge
+        run: ./gradlew build --no-daemon
       - name: Test launcher
         working-directory: launcher
         run: ./gradlew test --no-daemon
@@ -57,7 +61,8 @@ jobs:
           for f in launcher/build/compose/binaries/main/*/*.msi \
                    launcher/build/compose/binaries/main/*/*.dmg \
                    launcher/build/compose/binaries/main/*/*.deb \
-                   core-mod/build/libs/lickity-core-*.jar; do
+                   core-mod/build/libs/lickity-core-*.jar \
+                   core-mod-neoforge/build/libs/lickity-core-neoforge-*.jar; do
             hash=$(sha256sum "$f" 2>/dev/null | cut -d ' ' -f 1)
             if [ -z "$hash" ]; then hash=$(shasum -a 256 "$f" | cut -d ' ' -f 1); fi
             printf '%s  %s\n' "$hash" "$(basename "$f")" >> "$out"
@@ -79,4 +84,5 @@ jobs:
             launcher/build/compose/binaries/main/**/*.dmg
             launcher/build/compose/binaries/main/**/*.deb
             core-mod/build/libs/lickity-core-*.jar
+            core-mod-neoforge/build/libs/lickity-core-neoforge-*.jar
             SHA256SUMS-*.txt

@@ -23,6 +23,24 @@ jobs:
           name: lickity-core
           path: core-mod/build/libs/*.jar
 
+  core-mod-neoforge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core-mod-neoforge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build core-mod for NeoForge
+        run: ./gradlew build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lickity-core-neoforge
+          path: core-mod-neoforge/build/libs/*.jar
+
   launcher:
     runs-on: ubuntu-latest
     defaults:

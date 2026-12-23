@@ -2,7 +2,9 @@ package dev.lickity.launcher
 
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.install.GameInstaller
+import dev.lickity.launcher.pack.ModLoader
 import dev.lickity.launcher.pack.PackManifest
+import dev.lickity.launcher.runtime.JavaRuntime
 import java.io.File
 import kotlin.test.Test
 
@@ -19,11 +21,12 @@ class InstallBenchTests {
     fun timeInstallPath() {
         if (System.getenv("LICKITY_BENCH") != "1") return
         val out = File(System.getenv("LICKITY_BENCH_OUT") ?: "install-bench.txt")
-        val installer = GameInstaller(PackManifest.load()) { }
+        val installer = GameInstaller(PackManifest.load(ModLoader.FABRIC)) { }
         val settings = LauncherSettings()
+        val javaExe = JavaRuntime.ensureInstalled { }
 
         val t0 = System.nanoTime()
-        installer.install(settings)
+        installer.install(settings, javaExe)
         val installMs = (System.nanoTime() - t0) / 1_000_000
 
         val t1 = System.nanoTime()

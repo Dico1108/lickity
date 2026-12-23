@@ -2,10 +2,13 @@ package dev.lickity.launcher
 
 import dev.lickity.launcher.config.LauncherSettings
 import dev.lickity.launcher.config.SettingsStore
+import dev.lickity.launcher.pack.ModLoader
+import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -49,6 +52,25 @@ class SettingsStoreTests {
         SettingsStore.save(LauncherSettings(maxMemoryMb = 4096), file)
         SettingsStore.save(LauncherSettings(maxMemoryMb = 10240), file)
         assertEquals(10240, SettingsStore.load(file).maxMemoryMb)
+    }
+
+    @Test
+    fun savingTheLoaderKeepsEveryOtherSavedSetting() {
+        val file = tempDir().resolve("settings.json")
+        val original = LauncherSettings(maxMemoryMb = 12288, jvmArgs = "-XX:+UseZGC", enableSodium = true)
+        SettingsStore.save(original, file)
+        SettingsStore.saveLoader(ModLoader.NEOFORGE, file)
+        assertEquals(original.copy(loader = ModLoader.NEOFORGE), SettingsStore.load(file))
+    }
+
+    @Test
+    fun savingTheLoaderNeverReplacesAFileThatCannotBeRead() {
+        val file = tempDir().resolve("settings.json")
+        // Not valid UTF-8, so reading it fails with an IOException on every system.
+        val bytes = byteArrayOf(0x7B, 0xFF.toByte(), 0x7D)
+        Files.write(file, bytes)
+        assertFailsWith<IOException> { SettingsStore.saveLoader(ModLoader.NEOFORGE, file) }
+        assertContentEquals(bytes, Files.readAllBytes(file))
     }
 
     @Test
