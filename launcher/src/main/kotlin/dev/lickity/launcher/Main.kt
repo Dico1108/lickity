@@ -433,6 +433,12 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
         if (page == Page.Mods) model.refreshLocalMods()
     }
 
+    // Surface paints the window background and sets the text colour for every child, so dark mode covers the whole window.
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -495,6 +501,7 @@ fun LauncherScreen(dark: Boolean = false, onToggleDark: () -> Unit = {}) {
                 Page.Settings -> SettingsPanel(model)
             }
         }
+    }
     }
 }
 
