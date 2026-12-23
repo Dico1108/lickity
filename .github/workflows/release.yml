@@ -18,7 +18,7 @@ jobs:
             installer: packageDeb
           - os: windows-latest
             installer: packageMsi
-          - os: macos-latest
+          - os: macos-15
             installer: packageDmg
     runs-on: ${{ matrix.os }}
     steps:
