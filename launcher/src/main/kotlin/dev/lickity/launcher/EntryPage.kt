@@ -26,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -60,9 +59,9 @@ private const val SEARCH_FROM = 12
 
 private enum class Section(val title: String) { MODS("Mods"), LOG("Log") }
 
-/** The chosen entry: its land, the big button, its mods, and the log. */
+/** The chosen entry: its land in the scenery look, the big button, its mods, and the log. */
 @Composable
-internal fun EntryPage(state: WindowState, actions: LauncherActions, dark: Boolean, onAddModpack: () -> Unit) {
+internal fun EntryPage(state: WindowState, actions: LauncherActions, onAddModpack: () -> Unit) {
     val pack = state.modpack
     val entry = pack?.id ?: state.settings.loader.name
     val landscape = remember(entry) { pack?.let { Landscape.ofModpack(it.id) } ?: Landscape.of(state.settings.loader) }
@@ -73,9 +72,12 @@ internal fun EntryPage(state: WindowState, actions: LauncherActions, dark: Boole
         // The sign-in code needs the room more than the picture does.
         val sceneHeight = (maxHeight * if (state.signInCode == null) 0.33f else 0.2f).coerceIn(80.dp, 260.dp)
         Column {
-            LandscapeView(landscape, dark, MaterialTheme.colorScheme.background, block = 8.dp, Modifier.fillMaxWidth().height(sceneHeight))
+            if (!isSimple) {
+                val ground = MaterialTheme.colorScheme.background
+                LandscapeView(landscape, state.settings.darkMode, ground, block = 8.dp, Modifier.fillMaxWidth().height(sceneHeight))
+            }
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = if (isSimple) 24.dp else 4.dp, bottom = if (isSimple) 20.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
@@ -86,15 +88,14 @@ internal fun EntryPage(state: WindowState, actions: LauncherActions, dark: Boole
                 NextButton(state, actions, onAddModpack)
             }
             state.signInCode?.let { CodePanel(it) }
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val edge = if (isSimple) 20.dp else 12.dp
+            Row(Modifier.fillMaxWidth().padding(start = edge, end = edge, bottom = if (isSimple) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 Section.entries.forEach { s -> SectionTab(s.title, section == s) { section = s } }
                 Spacer(Modifier.weight(1f))
                 if (pack != null) {
-                    TextButton({ removing = true }, enabled = state.canChange) {
-                        Text("Remove modpack", color = if (state.canChange) MaterialTheme.colorScheme.error else Color.Unspecified)
-                    }
+                    TextAction("Remove modpack", state.canChange, danger = true) { removing = true }
                 } else if (state.modsInstalled && state.username != null) {
-                    TextButton(actions::installMods, enabled = state.canChange) { Text("Reinstall mods") }
+                    TextAction("Reinstall mods", state.canChange, onClick = actions::installMods)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -108,15 +109,17 @@ internal fun EntryPage(state: WindowState, actions: LauncherActions, dark: Boole
     if (removing && pack != null) {
         AlertDialog(
             onDismissRequest = { removing = false },
+            // Black on black needs an edge.
+            modifier = if (isSimple) Modifier.noticesKeyboard().border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.extraLarge) else Modifier,
             title = { Text("Remove ${pack.label}?") },
             text = { Text("This deletes the modpack's folder, including its worlds and screenshots. It cannot be undone.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextAction("Delete modpack and worlds", danger = true) {
                     removing = false
                     actions.removeModpack(pack)
-                }) { Text("Delete modpack and worlds", color = MaterialTheme.colorScheme.error) }
+                }
             },
-            dismissButton = { TextButton(onClick = { removing = false }) { Text("Keep") } },
+            dismissButton = { TextAction("Keep") { removing = false } },
         )
     }
 }
@@ -130,6 +133,14 @@ private fun summary(state: WindowState): String {
 @Composable
 private fun SectionTab(title: String, selected: Boolean, onSelect: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    if (isSimple) {
+        Text(
+            title,
+            Modifier.choice(selected, chosen = colors.surface, onSelect = onSelect).padding(horizontal = 18.dp, vertical = 6.dp),
+            style = Type.body,
+        )
+        return
+    }
     Text(
         title,
         Modifier
@@ -257,12 +268,10 @@ private fun OwnModRow(mod: LocalMods.Entry, canChange: Boolean, actions: Launche
             { on -> actions.changeLocalMods { dir, managed -> LocalMods.setEnabled(dir, mod.fileName, on, managed) } },
             Modifier.semantics { contentDescription = "Use $name" },
             enabled = canChange,
+            colors = switchColors(),
         )
         ModName(mod, Modifier.weight(1f))
-        TextButton(
-            { actions.changeLocalMods { dir, managed -> LocalMods.remove(dir, mod.fileName, managed) } },
-            enabled = canChange,
-        ) { Text("Remove") }
+        TextAction("Remove", canChange) { actions.changeLocalMods { dir, managed -> LocalMods.remove(dir, mod.fileName, managed) } }
     }
 }
 

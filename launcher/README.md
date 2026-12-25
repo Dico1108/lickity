@@ -31,6 +31,12 @@ Desktop launcher for Lickity. Kotlin and Compose Multiplatform for Windows, macO
    the mods in a game folder, and only one can install files at a time. A second window reports that another window is busy. Lickity also
    refuses to start a second copy while one is running, including one that another window started.
 
+## How it looks
+
+The window is black, with light gray text and dark purple buttons that light up under the pointer. **Settings** has a second
+look, Scenery, with a block landscape for each entry. Scenery is dark at first, and the list on the left has a button for light mode.
+The launcher remembers both choices.
+
 ## Run it from source
 
 You need JDK 21.

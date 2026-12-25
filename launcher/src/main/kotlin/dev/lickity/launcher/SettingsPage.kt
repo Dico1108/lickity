@@ -1,5 +1,6 @@
 package dev.lickity.launcher
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -25,8 +27,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.lickity.launcher.config.LauncherSettings
+import dev.lickity.launcher.config.Look
 import java.util.Locale
 
 @Composable
@@ -50,6 +54,14 @@ internal fun SettingsPage(state: WindowState, actions: LauncherActions) {
 private fun SettingsFields(settings: LauncherSettings, actions: LauncherActions) {
     Column(Modifier.padding(24.dp).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
         Text("Settings", style = Type.title)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Heading("Look")
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LookRow("Simple", "Black, with purple buttons.", Look.SIMPLE, settings, actions)
+                LookRow("Scenery", "A block landscape for each entry, in dark or light mode.", Look.SCENERY, settings, actions)
+            }
+            Note("The look changes at once. The settings below change when you save them.")
+        }
         Column {
             Heading("Memory for Minecraft: ${memoryLabel(settings.maxMemoryMb)}")
             Slider(
@@ -92,6 +104,22 @@ private fun SettingsFields(settings: LauncherSettings, actions: LauncherActions)
 }
 
 @Composable
+private fun LookRow(name: String, about: String, look: Look, settings: LauncherSettings, actions: LauncherActions) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .choice(settings.look == look, role = Role.RadioButton, chosen = colors.primaryContainer) { actions.chooseLook(look, settings.darkMode) }
+            // Inside the choice, so its white outline is drawn over this edge.
+            .border(1.dp, colors.outlineVariant, MaterialTheme.shapes.medium)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(name, style = Type.body, fontWeight = FontWeight.SemiBold)
+        Text(about, style = Type.small)
+    }
+}
+
+@Composable
 private fun OptionalMod(name: String, terms: String, on: Boolean, onChange: (Boolean) -> Unit) {
     // The whole row is the checkbox, so the label can be clicked too.
     Row(
@@ -99,7 +127,7 @@ private fun OptionalMod(name: String, terms: String, on: Boolean, onChange: (Boo
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Checkbox(on, onCheckedChange = null)
+        Checkbox(on, onCheckedChange = null, colors = checkboxColors())
         Column {
             Text(name, style = Type.body)
             Note(terms)

@@ -1,6 +1,7 @@
 package dev.lickity.launcher
 
 import dev.lickity.launcher.config.LauncherSettings
+import dev.lickity.launcher.config.Look
 import dev.lickity.launcher.config.SettingsStore
 import dev.lickity.launcher.pack.ModLoader
 import java.io.IOException
@@ -71,6 +72,24 @@ class SettingsStoreTests {
         assertEquals(LauncherSettings(maxMemoryMb = 9000, modpack = "atm10"), SettingsStore.load(file))
         SettingsStore.saveLoader(ModLoader.FABRIC, file)
         assertNull(SettingsStore.load(file).modpack)
+    }
+
+    @Test
+    fun savingTheLookKeepsEveryOtherSavedSetting() {
+        val file = tempDir().resolve("settings.json")
+        val original = LauncherSettings(maxMemoryMb = 12288, loader = ModLoader.NEOFORGE, modpack = "atm10")
+        SettingsStore.save(original, file)
+        SettingsStore.saveLook(Look.SCENERY, darkMode = false, file)
+        assertEquals(original.copy(look = Look.SCENERY, darkMode = false), SettingsStore.load(file))
+    }
+
+    @Test
+    fun aFileFromBeforeThereWereLooksKeepsItsSettingsAndGetsTheSimpleLook() {
+        val file = tempDir().resolve("settings.json")
+        Files.writeString(file, """{"maxMemoryMb": 9216, "loader": "neoforge", "modpack": "atm10"}""")
+        val loaded = SettingsStore.loadWithNotice(file)
+        assertEquals(LauncherSettings(maxMemoryMb = 9216, loader = ModLoader.NEOFORGE, modpack = "atm10", look = Look.SIMPLE, darkMode = true), loaded.settings)
+        assertNull(loaded.notice)
     }
 
     @Test

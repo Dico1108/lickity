@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,13 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,9 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lickity.launcher.config.AzureConfig
 import dev.lickity.launcher.config.LauncherSettings
+import dev.lickity.launcher.config.Look
 import dev.lickity.launcher.modpack.InstalledPack
 import dev.lickity.launcher.modpack.ManualFile
 import dev.lickity.launcher.mods.LocalMods
@@ -73,6 +72,7 @@ interface LauncherActions {
     fun removeCurseForgeKey()
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings)
     fun saveSettings()
+    fun chooseLook(look: Look, darkMode: Boolean)
 }
 
 /** Everything the window shows. */
@@ -118,15 +118,15 @@ internal fun nextStep(state: WindowState): NextStep = when {
 
 internal enum class Page { ENTRY, ADD_MODPACK, SETTINGS }
 
-/** Holds the light or dark choice and applies it to the whole window. Starts in light mode. */
+/** Applies the chosen look to the whole window. */
 @Composable
 fun LauncherRoot() {
     val scope = rememberCoroutineScope()
     val model = remember { LauncherModel(scope) }
-    var dark by remember { mutableStateOf(false) }
     // Read once: the client ID comes from the environment, the built-in value, or local.properties at launch.
     val canSignIn = remember { AzureConfig.clientId() != null }
-    LickityTheme(dark) { LauncherScreen(collect(model, canSignIn), model, dark, onToggleDark = { dark = !dark }) }
+    val state = collect(model, canSignIn)
+    LickityTheme(state.settings.look, state.settings.darkMode) { LauncherScreen(state, model) }
 }
 
 @Composable
@@ -153,13 +153,7 @@ private fun collect(model: LauncherModel, canSignIn: Boolean): WindowState {
 }
 
 @Composable
-internal fun LauncherScreen(
-    state: WindowState,
-    actions: LauncherActions,
-    dark: Boolean,
-    onToggleDark: () -> Unit,
-    firstPage: Page = Page.ENTRY,
-) {
+internal fun LauncherScreen(state: WindowState, actions: LauncherActions, firstPage: Page = Page.ENTRY) {
     var page by remember { mutableStateOf(firstPage) }
     val entry = state.modpack?.id ?: state.settings.loader.name
 
@@ -177,14 +171,14 @@ internal fun LauncherScreen(
         if (page == Page.ENTRY && !state.busy) actions.refreshLocalMods()
     }
 
-    // Surface paints the window background and sets the text colour for every child, so dark mode covers the whole window.
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+    // Surface paints the window background and sets the text colour for every child, so a look covers the whole window.
+    Surface(Modifier.fillMaxSize().noticesKeyboard(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
         Row {
-            Sidebar(state, actions, page, { page = it }, dark, onToggleDark)
+            Sidebar(state, actions, page, onPage = { page = it })
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (page) {
-                        Page.ENTRY -> EntryPage(state, actions, dark, onAddModpack = { page = Page.ADD_MODPACK })
+                        Page.ENTRY -> EntryPage(state, actions, onAddModpack = { page = Page.ADD_MODPACK })
                         Page.ADD_MODPACK -> AddModpackPage(state, actions)
                         Page.SETTINGS -> SettingsPage(state, actions)
                     }
@@ -202,12 +196,16 @@ private fun Sidebar(
     actions: LauncherActions,
     page: Page,
     onPage: (Page) -> Unit,
-    dark: Boolean,
-    onToggleDark: () -> Unit,
 ) {
+    val dark = state.settings.darkMode
     Column(Modifier.width(248.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
-        Wordmark(MaterialTheme.colorScheme.onBackground, Modifier.padding(start = 8.dp, top = 12.dp, bottom = 16.dp).size(120.dp, 36.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (isSimple) {
+            Text("Lickity", Modifier.padding(start = 12.dp, top = 10.dp, bottom = 8.dp).semantics { heading() }, style = Type.title)
+        } else {
+            Wordmark(MaterialTheme.colorScheme.onBackground, Modifier.padding(start = 8.dp, top = 12.dp, bottom = 16.dp).size(120.dp, 36.dp))
+        }
+        // The list cuts off what is outside it, so the light around the first row needs room.
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = if (isSimple) 10.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(ModLoader.entries, key = { it.name }) { loader ->
                 val chosen = state.modpack == null && state.settings.loader == loader
                 EntryRow(Landscape.of(loader), entryName(loader), "Performance mods", dark, chosen && page == Page.ENTRY, chosen || state.canChange) {
@@ -227,19 +225,17 @@ private fun Sidebar(
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         PageRow("Settings", page == Page.SETTINGS) { onPage(Page.SETTINGS) }
-        TextButton(onToggleDark, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
-            Text(if (dark) "Light mode" else "Dark mode", Modifier.fillMaxWidth())
+        if (!isSimple) {
+            TextAction(if (dark) "Light mode" else "Dark mode", wide = true) { actions.chooseLook(state.settings.look, !dark) }
         }
         if (state.username != null) {
             Text(
                 "Signed in as ${state.username}",
-                Modifier.padding(start = 12.dp, top = 8.dp),
+                Modifier.padding(start = 12.dp, top = 8.dp, bottom = if (isSimple) 8.dp else 0.dp),
                 style = Type.small,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(actions::signOut, Modifier.fillMaxWidth(), enabled = !state.busy, shape = MaterialTheme.shapes.medium) {
-                Text("Sign out and forget", Modifier.fillMaxWidth())
-            }
+            TextAction("Sign out and forget", !state.busy, wide = true, onClick = actions::signOut)
         }
     }
 }
@@ -260,15 +256,16 @@ private fun EntryRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(if (selected) colors.surface else Color.Transparent)
-            .selectable(selected, enabled, Role.Tab, onClick = onSelect)
-            .padding(8.dp)
+            .choice(selected, enabled, chosen = colors.surface, onSelect = onSelect)
+            .padding(horizontal = if (isSimple) 12.dp else 8.dp, vertical = 8.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LandscapeView(landscape, dark, ground = if (dark) colors.background else colors.onPrimaryContainer, block = 3.dp, Modifier.size(42.dp).clip(MaterialTheme.shapes.small))
-        Spacer(Modifier.width(12.dp))
+        if (!isSimple) {
+            val ground = if (dark) colors.background else colors.onPrimaryContainer
+            LandscapeView(landscape, dark, ground, block = 3.dp, Modifier.size(42.dp).clip(MaterialTheme.shapes.small))
+            Spacer(Modifier.width(12.dp))
+        }
         Column {
             Text(name, style = Type.body, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(note, style = Type.small, color = colors.onSurfaceVariant)
@@ -283,9 +280,7 @@ private fun PageRow(name: String, selected: Boolean, onSelect: () -> Unit) {
         name,
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(if (selected) colors.surface else Color.Transparent)
-            .selectable(selected, role = Role.Tab, onClick = onSelect)
+            .choice(selected, chosen = colors.surface, onSelect = onSelect)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         style = Type.body,
         fontWeight = FontWeight.SemiBold,

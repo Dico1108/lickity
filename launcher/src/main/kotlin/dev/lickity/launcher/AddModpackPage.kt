@@ -1,5 +1,6 @@
 package dev.lickity.launcher
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,22 +102,23 @@ private fun ImportFromZip(state: WindowState, actions: LauncherActions) {
 /** The files that only the player can download, with the way to go on once they have them. */
 @Composable
 private fun ManualFiles(waiting: PendingImport, canChange: Boolean, actions: LauncherActions) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+    val edge = if (isSimple) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer, border = edge) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Heading("Files left to download for ${waiting.packName}: ${waiting.files.size}")
             Body(
                 "The authors of these files allow downloads only from the CurseForge site. Download each file, then continue. Lickity " +
                     "looks in your Downloads folder.",
             )
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(if (isSimple) 8.dp else 0.dp)) {
                 waiting.files.forEach { file ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(file.fileName, Modifier.weight(1f), style = Type.body)
-                        TextButton({ actions.openPage(file) }, enabled = file.page != null) { Text("Open page") }
+                        TextAction("Open page", file.page != null) { actions.openPage(file) }
                     }
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (isSimple) 10.dp else 0.dp)) {
                 FilledAction("Continue", canChange) { actions.importZip(waiting.zip) }
                 QuietAction("Look in another folder", canChange) {
                     chooseFile("Choose any of the files you downloaded", "*.*")?.parent?.let { actions.importZip(waiting.zip, it) }

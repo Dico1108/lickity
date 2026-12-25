@@ -4,18 +4,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import dev.lickity.launcher.config.LauncherSettings
+import dev.lickity.launcher.config.Look
 import dev.lickity.launcher.modpack.InstalledPack
 import dev.lickity.launcher.modpack.ManualFile
 import dev.lickity.launcher.modpack.PackFile
 import dev.lickity.launcher.mods.LocalMods
 import dev.lickity.launcher.pack.ModLoader
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.awt.Dimension
 import java.io.File
@@ -59,12 +66,12 @@ class WindowTests {
     }
 
     @Test
-    fun `text can be read on every background in both modes`() {
+    fun `text can be read on every background in every look`() {
         fun contrast(a: Color, b: Color): Float {
             val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
             return (light + 0.05f) / (dark + 0.05f)
         }
-        for (colors in listOf(DayColors, NightColors)) {
+        for (colors in listOf(SimpleColors, DayColors, NightColors)) {
             for (ground in listOf(colors.background, colors.surface, colors.surfaceVariant)) {
                 for (text in listOf(colors.onBackground, colors.onSurfaceVariant, colors.primary, colors.error)) {
                     assertTrue(contrast(text, ground) >= 4.5f, "$text on $ground: ${contrast(text, ground)}")
@@ -75,6 +82,8 @@ class WindowTests {
             assertTrue(contrast(colors.onSurfaceVariant, colors.surfaceContainerHighest) >= 4.5f, "the big button while it is off")
         }
         assertTrue(contrast(OnHoney, Honey) >= 4.5f)
+        assertTrue(contrast(SimpleColors.onBackground, PurpleLit) >= 4.5f, "a button under the pointer")
+        for (text in listOf(SimpleColors.onBackground, SimpleColors.onSurfaceVariant)) assertTrue(contrast(text, Purple) >= 4.5f, "the chosen entry")
     }
 
     @Test
@@ -84,29 +93,52 @@ class WindowTests {
     }
 
     /** A window whose state the test changes. It compares pictures, because a scene does not give out its text. */
-    private class LiveWindow(start: WindowState, page: Page = Page.ENTRY) {
+    private class LiveWindow(start: WindowState, page: Page = Page.ENTRY, scale: Float = 1f) {
         var refreshes = 0
         var state by mutableStateOf(start)
         private val actions = object : LauncherActions by NoActions {
             override fun refreshLocalMods() { refreshes++ }
+            override fun chooseLook(look: Look, darkMode: Boolean) {
+                state = state.copy(settings = state.settings.copy(look = look, darkMode = darkMode))
+            }
         }
         private var time = 0L
-        private val scene = ImageComposeScene(1080, 700, Density(1f)) {
-            LickityTheme(false) { LauncherScreen(state, actions, false, {}, page) }
+        private val scene = ImageComposeScene((1080 * scale).toInt(), (700 * scale).toInt(), Density(scale)) {
+            LickityTheme(state.settings.look, state.settings.darkMode) { LauncherScreen(state, actions, page) }
         }
 
-        fun picture(): List<Byte> {
+        private fun image(): Image {
             repeat(20) { time += 100_000_000; scene.render(time) }
-            return scene.render(time).encodeToData(EncodedImageFormat.PNG)!!.bytes.toList()
+            return scene.render(time)
         }
+
+        fun png(): ByteArray = image().encodeToData(EncodedImageFormat.PNG)!!.bytes
+
+        fun picture(): List<Byte> = png().toList()
+
+        /** How many pixels are pure white. */
+        fun whitePixels(): Int {
+            val shown = Bitmap.makeFromImage(image())
+            return (0 until shown.height).sumOf { y -> (0 until shown.width).count { x -> shown.getColor(x, y) == -1 } }
+        }
+
+        @OptIn(InternalComposeUiApi::class)
+        fun press(key: Key) {
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                scene.sendKeyEvent(KeyEvent(key, type))
+                picture()
+            }
+        }
+
+        fun send(type: PointerEventType, x: Float, y: Float) = scene.sendPointerEvent(type, Offset(x, y))
 
         fun click(x: Float, y: Float) {
             for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
-                scene.sendPointerEvent(type, Offset(x, y))
+                send(type, x, y)
                 picture()
             }
             // Off the control again, so its hover colour is not in the pictures.
-            scene.sendPointerEvent(PointerEventType.Move, Offset(700f, 450f))
+            send(PointerEventType.Move, 700f, 450f)
         }
 
         fun scrollUp() = scene.sendPointerEvent(PointerEventType.Scroll, Offset(700f, 450f), scrollDelta = Offset(0f, -5f))
@@ -140,19 +172,107 @@ class WindowTests {
     fun `the log follows the newest line, and stays put while an older one is read`() {
         assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
         fun lines(count: Int) = (0L until count).map { LogLine(it, "Line $it") }
-        val window = LiveWindow(signedIn.copy(log = lines(100)))
-        window.picture()
-        window.click(360f, 318f)
-        val at100 = window.picture()
-        window.state = signedIn.copy(log = lines(120))
-        val at120 = window.picture()
-        assertNotEquals(at100, at120, "the newest line is shown")
+        // Where the Log tab is in each look.
+        for ((look, tab) in mapOf(Look.SIMPLE to Offset(375f, 128f), Look.SCENERY to Offset(360f, 318f))) {
+            val start = signedIn.copy(settings = LauncherSettings(look = look))
+            val window = LiveWindow(start.copy(log = lines(100)))
+            window.picture()
+            window.click(tab.x, tab.y)
+            val at100 = window.picture()
+            window.state = start.copy(log = lines(120))
+            val at120 = window.picture()
+            assertNotEquals(at100, at120, "the newest line is shown in $look")
 
-        window.scrollUp()
-        val reading = window.picture()
-        assertNotEquals(at120, reading, "the list scrolled up")
-        window.state = signedIn.copy(log = lines(140))
-        assertEquals(reading, window.picture(), "the lines being read did not move")
+            window.scrollUp()
+            val reading = window.picture()
+            assertNotEquals(at120, reading, "the list scrolled up in $look")
+            window.state = start.copy(log = lines(140))
+            assertEquals(reading, window.picture(), "the lines being read did not move in $look")
+        }
+    }
+
+    @Test
+    fun `a button of the simple look has a white outline under the pointer and while it is pressed, and not after`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val window = LiveWindow(signedIn)
+        val folder = System.getenv("LICKITY_SHOTS")?.let { File(it).apply { mkdirs() } }
+        for ((name, at) in mapOf("play" to Offset(940f, 50f), "add-a-mod" to Offset(330f, 180f), "entry" to Offset(100f, 145f), "settings" to Offset(100f, 605f))) {
+            val still = window.picture()
+            assertEquals(0, window.whitePixels(), "nothing is lit before $name")
+            window.send(PointerEventType.Move, at.x, at.y)
+            folder?.let { File(it, "hover-$name.png").writeBytes(window.png()) }
+            val hover = window.picture()
+            assertTrue(window.whitePixels() > 100, "$name has a white outline under the pointer")
+            if (name == "play") {
+                window.send(PointerEventType.Press, at.x, at.y)
+                folder?.let { File(it, "press-$name.png").writeBytes(window.png()) }
+                assertTrue(window.whitePixels() > 100, "$name has a white outline while it is pressed")
+                assertNotEquals(hover, window.picture(), "$name is brighter while it is pressed")
+                window.send(PointerEventType.Release, at.x, at.y)
+            }
+            window.send(PointerEventType.Move, 700f, 450f)
+            assertEquals(still, window.picture(), "$name is as it was once the pointer has left")
+        }
+    }
+
+    @Test
+    fun `the keyboard lights a button of the simple look too`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val window = LiveWindow(signedIn)
+        assertEquals(0, window.whitePixels())
+        window.press(Key.Tab)
+        assertTrue(window.whitePixels() > 100)
+        window.press(Key.Enter)
+        assertTrue(window.whitePixels() > 100, "the keyboard is still on it after it was used")
+        window.click(100f, 95f)
+        assertEquals(0, window.whitePixels(), "a click takes over from the keyboard")
+    }
+
+    @Test
+    fun `a button that comes on under a still pointer lights up, and goes dark once the pointer has left`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val window = LiveWindow(signedIn.copy(busy = true))
+        window.picture()
+        window.send(PointerEventType.Move, 940f, 50f)
+        assertEquals(0, window.whitePixels(), "it is off")
+        window.state = signedIn
+        assertTrue(window.whitePixels() > 100, "it is on")
+        for (type in listOf(PointerEventType.Press, PointerEventType.Release)) {
+            window.send(type, 940f, 50f)
+            window.picture()
+        }
+        window.send(PointerEventType.Move, 700f, 450f)
+        assertEquals(0, window.whitePixels())
+    }
+
+    @Test
+    fun `the rows that choose the look have a white outline at every display scale`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        for (scale in listOf(1f, 1.25f, 1.5f, 2f)) {
+            val window = LiveWindow(signedIn, Page.SETTINGS, scale)
+            assertEquals(0, window.whitePixels())
+            window.send(PointerEventType.Move, 400f * scale, 205f * scale)
+            assertTrue(window.whitePixels() > 1200, "at $scale: ${window.whitePixels()}")
+        }
+    }
+
+    @Test
+    fun `the window starts in the simple look, and the scenery look starts dark`() {
+        assertEquals(Look.SIMPLE, LauncherSettings().look)
+        assertTrue(LauncherSettings().darkMode)
+    }
+
+    @Test
+    fun `the look is chosen on the settings page and the page stays open`() {
+        assumeTrue(isWindows, "drawing needs a graphics library that the Linux runner may not have")
+        val window = LiveWindow(signedIn, Page.SETTINGS)
+        window.picture()
+        window.click(400f, 205f)
+        assertEquals(Look.SCENERY, window.state.settings.look)
+        assertTrue(window.state.settings.darkMode)
+        // Still on the page, so the other row can be clicked.
+        window.click(400f, 150f)
+        assertEquals(Look.SIMPLE, window.state.settings.look)
     }
 
     /** Draws the window's pages to PNG files in LICKITY_SHOTS, to look at them without starting the launcher. */
@@ -178,13 +298,15 @@ class WindowTests {
             "add" to (atmState.copy(pendingImport = PendingImport(Path.of("a.zip"), "Cobblemon Official", files)) to Page.ADD_MODPACK),
             "settings" to (atmState.copy(settingsNotice = "Saved.") to Page.SETTINGS),
         )
-        for ((name, shown) in states) for (dark in listOf(false, true)) for ((w, h) in listOf(1080 to 700, 804 to 561)) {
+        val looks = mapOf("simple" to (Look.SIMPLE to true), "night" to (Look.SCENERY to true), "day" to (Look.SCENERY to false))
+        for ((name, shown) in states) for ((lookName, look) in looks) for ((w, h) in listOf(1080 to 700, 804 to 561)) {
+            val state = shown.first.copy(settings = shown.first.settings.copy(look = look.first, darkMode = look.second))
             val scene = ImageComposeScene(w, h, Density(1f)) {
-                LickityTheme(dark) { LauncherScreen(shown.first, NoActions, dark, {}, shown.second) }
+                LickityTheme(look.first, look.second) { LauncherScreen(state, NoActions, shown.second) }
             }
             scene.render(0)
             val image = scene.render(700_000_000)
-            File(folder, "$name-${if (dark) "night" else "day"}-$w.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            File(folder, "$name-$lookName-$w.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             scene.close()
         }
     }
@@ -207,5 +329,6 @@ class WindowTests {
         override fun removeCurseForgeKey() = Unit
         override fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) = Unit
         override fun saveSettings() = Unit
+        override fun chooseLook(look: Look, darkMode: Boolean) = Unit
     }
 }
