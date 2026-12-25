@@ -13,6 +13,7 @@ import dev.lickity.launcher.auth.SecretVault
 import dev.lickity.launcher.config.AppPaths
 import dev.lickity.launcher.config.AzureConfig
 import dev.lickity.launcher.config.LauncherSettings
+import dev.lickity.launcher.config.Look
 import dev.lickity.launcher.config.SettingsStore
 import dev.lickity.launcher.diagnostics.Diagnostics
 import dev.lickity.launcher.install.GameInstaller
@@ -254,6 +255,17 @@ class LauncherModel(private val scope: CoroutineScope) : LauncherActions {
             Diagnostics.record("save mod loader", e)
             status("${pack?.label ?: entryName(loader)} is selected, but the choice could not be saved for next time.")
             false
+        }
+    }
+
+    /** Like the choice in the list, the look is saved at once, and other unsaved changes stay unsaved. */
+    override fun chooseLook(look: Look, darkMode: Boolean) = synchronized(settingsLock) {
+        _settings.update { it.copy(look = look, darkMode = darkMode) }
+        try {
+            SettingsStore.saveLook(look, darkMode)
+        } catch (e: Exception) {
+            Diagnostics.record("save look", e)
+            status("The look changed, but it could not be saved for next time.")
         }
     }
 

@@ -4,6 +4,7 @@ import dev.lickity.launcher.io.isRegularFileChecked
 import dev.lickity.launcher.io.moveAside
 import dev.lickity.launcher.io.writeAtomic
 import dev.lickity.launcher.pack.ModLoader
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -87,6 +88,18 @@ object AzureConfig {
  */
 internal data class OwnedArgs(val kept: List<String>, val dropped: List<String>)
 
+/** How the launcher's window looks. */
+@Serializable
+enum class Look {
+    /** Black, with light gray text and dark purple buttons. */
+    @SerialName("simple")
+    SIMPLE,
+
+    /** A block landscape for each entry, by night or by day. */
+    @SerialName("scenery")
+    SCENERY,
+}
+
 /** User settings. Contains no secrets, so it is stored as plain JSON. */
 @Serializable
 data class LauncherSettings(
@@ -102,6 +115,9 @@ data class LauncherSettings(
     val loader: ModLoader = ModLoader.FABRIC,
     /** The imported modpack that Play starts instead of Lickity's own pack, by its folder name. Null for Lickity's pack. */
     val modpack: String? = null,
+    val look: Look = Look.SIMPLE,
+    /** Night or day in [Look.SCENERY]. [Look.SIMPLE] is always black. */
+    val darkMode: Boolean = true,
 ) {
     /**
      * The JVM options passed to the game, without any that the launcher must control itself. If nothing is left, for
@@ -372,10 +388,17 @@ object SettingsStore {
      * Saves only what Play starts, the mod loader and the imported [modpack], and keeps every other saved setting. Throws an IOException if the file cannot be read,
      * because writing it then would replace the player's settings with defaults.
      */
-    fun saveLoader(loader: ModLoader, file: Path = AppPaths.settingsFile, modpack: String? = null) {
+    fun saveLoader(loader: ModLoader, file: Path = AppPaths.settingsFile, modpack: String? = null) =
+        change(file) { it.copy(loader = loader, modpack = modpack) }
+
+    /** Saves only how the window looks, in the same way as [saveLoader]. */
+    fun saveLook(look: Look, darkMode: Boolean, file: Path = AppPaths.settingsFile) =
+        change(file) { it.copy(look = look, darkMode = darkMode) }
+
+    private fun change(file: Path, transform: (LauncherSettings) -> LauncherSettings) {
         val saved = loadWithNotice(file)
         if (saved.unreadable) throw IOException("The settings file could not be read, so it was not changed")
-        save(saved.settings.copy(loader = loader, modpack = modpack), file)
+        save(transform(saved.settings), file)
     }
 
     /** Writes the settings atomically, so an interrupted save cannot leave an unreadable file behind. */
